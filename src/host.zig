@@ -588,7 +588,27 @@ fn frameOnce(h: *Harness) void {
 
     // Device feed for the camera surface: pointer pixel position and
     // viewport back the screen-ray picking cfun.
-    const mouse = rl.GetMousePosition();
+    var mouse = rl.GetMousePosition();
+    if (opts.cursor_locked) {
+        // The GLFW-disabled pointer reports raw, unbounded desktop
+        // coordinates (raylib never clamps them, and the pointer is
+        // hidden, so nothing marks the drift). Integrate the frame
+        // delta into a virtual pointer clamped inside the window and
+        // warp the hidden cursor back in on an edge — deltas then keep
+        // flowing from the recentered origin instead of dying off-floor.
+        const lock_delta = rl.GetMouseDelta();
+        mouse.x = std.math.clamp(
+            mouse.x + lock_delta.x,
+            2,
+            @as(f32, @floatFromInt(rl.GetScreenWidth() - 2)),
+        );
+        mouse.y = std.math.clamp(
+            mouse.y + lock_delta.y,
+            2,
+            @as(f32, @floatFromInt(rl.GetScreenHeight() - 2)),
+        );
+        rl.SetMousePosition(@intFromFloat(mouse.x), @intFromFloat(mouse.y));
+    }
     e.cam.pointer = .{ mouse.x, mouse.y };
     e.cam.viewport = .{
         @floatFromInt(rl.GetScreenWidth()),
