@@ -104,6 +104,13 @@ fn envFlag(name: [*:0]const u8) bool {
     return std.mem.eql(u8, std.mem.span(v), "1");
 }
 
+// FABULA_MOUSEDBG=1: log the pointer feed (throttled) — raw position,
+// on-screen flag, delta and the harness-owned virtual pointer. This is
+// the data a "clicks work, deltas die" report needs.
+fn mouseDebugEnabled() bool {
+    return envFlag("FABULA_MOUSEDBG");
+}
+
 fn toV3(v: eng.camera.Vec3) rl.Vector3 {
     return .{ .x = v[0], .y = v[1], .z = v[2] };
 }
@@ -597,30 +604,56 @@ fn frameOnce(h: *Harness) void {
     // the pointer is harness-owned: the GLFW-disabled pointer reports
     // raw, unbounded desktop coordinates (raylib never clamps them),
     // so the feed integrates frame deltas into a virtual pointer
-    // clamped to the window — no desktop distance to re-traverse, no
-    // warp eating deltas; raylib's raw position is never read and the
-    // hidden OS pointer roaming the desktop is irrelevant (deltas
-    // keep flowing).
-    var pointer: [2]f32 = .{ rl.GetMousePosition().x, rl.GetMousePosition().y };
+    // clamped to the window and re-centers the hidden physical pointer
+    // (it never wanders half a window from the center, so deltas keep
+    // flowing even where a platform's grab lapses). Raylib's raw
+    // position never feeds the aim; the aim accumulator is separate.
+    const mouse_debug = mouseDebugEnabled();
     if (opts.cursor_locked) {
-        const aim_delta = rl.GetMouseDelta();
-        const owned = h.lock_pointer orelse [2]f32{
-            @as(f32, @floatFromInt(rl.GetScreenWidth())) / 2.0,
-            @as(f32, @floatFromInt(rl.GetScreenHeight())) / 2.0,
-        };
-        pointer[0] = std.math.clamp(
-            owned[0] + aim_delta.x,
-            2,
-            @as(f32, @floatFromInt(rl.GetScreenWidth() - 2)),
-        );
-        pointer[1] = std.math.clamp(
-            owned[1] + aim_delta.y,
-            2,
-            @as(f32, @floatFromInt(rl.GetScreenHeight() - 2)),
-        );
-        h.lock_pointer = pointer;
+        if (h.lock_pointer) |owned| {
+            const aim_delta = rl.GetMouseDelta();
+            var pointer: [2]f32 = .{ owned[0], owned[1] };
+            if (rl.IsWindowFocused()) {
+                pointer[0] = std.math.clamp(
+                    owned[0] + aim_delta.x,
+                    2,
+                    @as(f32, @floatFromInt(rl.GetScreenWidth() - 2)),
+                );
+                pointer[1] = std.math.clamp(
+                    owned[1] + aim_delta.y,
+                    2,
+                    @as(f32, @floatFromInt(rl.GetScreenHeight() - 2)),
+                );
+            }
+            h.lock_pointer = pointer;
+            e.cam.pointer = .{ pointer[0], pointer[1] };
+            // Keep the hidden pointer at the window center after
+            // reading the deltas.
+            rl.SetMousePosition(
+                @divTrunc(rl.GetScreenWidth(), 2),
+                @divTrunc(rl.GetScreenHeight(), 2),
+            );
+            if (mouse_debug and (h.frames % 90) == 0) {
+                const raw = rl.GetMousePosition();
+                eng.jz.printZ(
+                    "mouse: onscreen={} raw=({d:.0},{d:.0}) delta=({d:.0},{d:.0}) virtual=({d:.0},{d:.0})",
+                    .{ rl.IsCursorOnScreen(), raw.x, raw.y, aim_delta.x, aim_delta.y, pointer[0], pointer[1] },
+                );
+            }
+        } else {
+            // Spawn at center and skip this frame's delta: the
+            // disable+center at boot leaves one huge delta in the pipe.
+            const center = [2]f32{
+                @as(f32, @floatFromInt(rl.GetScreenWidth())) / 2.0,
+                @as(f32, @floatFromInt(rl.GetScreenHeight())) / 2.0,
+            };
+            h.lock_pointer = center;
+            e.cam.pointer = .{ center[0], center[1] };
+        }
+    } else {
+        const raw = rl.GetMousePosition();
+        e.cam.pointer = .{ raw.x, raw.y };
     }
-    e.cam.pointer = .{ pointer[0], pointer[1] };
     e.cam.viewport = .{
         @floatFromInt(rl.GetScreenWidth()),
         @floatFromInt(rl.GetScreenHeight()),
