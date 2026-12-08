@@ -960,6 +960,11 @@ pub fn run(opts: Opts) !void {
         }
     }
 
+    // Release the pointer lock/shadowed cursor before teardown: a game
+    // closed while cursor-locked must leave the desktop cursor visible
+    // and re-centered, not hide it for the next window.
+    if (opts.cursor_locked) rl.EnableCursor();
+
     // Free the models while the window/GL context is still alive; the
     // engine shutdown's release path then finds an empty store. Done
     // explicitly, not in a defer: hash map deinit undefines the struct,
