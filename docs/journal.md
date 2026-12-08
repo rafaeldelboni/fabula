@@ -2766,3 +2766,46 @@ Agents read this first; the latest entry is the current truth.
   (feet planted, scale ~0.75 matches the capsule footprint; yaw
   facing verified only for the idle stance — live walk-facing is for
   the human's play check).
+- Same-day follow-up 4 (the user's review round on play feel + the
+  example's shape): the split into game modules, pointer-driven aim,
+  and frontal melee.
+  - combat/scripts/main.janet is now a thin binder (input config, the
+    four scene defs, HUD, arena lifecycle, timer decay) over
+    combat/config (pure data), combat/state (the shared
+    component-map table), combat/util (ground math, sensor helper,
+    list/set GC), combat/level (bodies, bake, lights, asset load),
+    combat/player (pointer aim, movement, camera modes, mesh mirror +
+    anim FSM), combat/fight (damage, punch, beam, pickups, contact,
+    hazard) and combat/enemies (waves, chase + separation steering,
+    projectiles, turret). One-way imports; the docs/scripting.md
+    Modules rules all apply and are now visibly exercised: module
+    path under the scripts root, module cache, reload boundary (the
+    whole set re-evaluates), and the engine gate inserts the module
+    path the harness normally installs.
+  - Descriptive naming pass per scripting.md: fx/fz -> facing-x/z,
+    pcd -> contact-cooldown, bmesh -> bake-bounds, e/wp/repath ->
+    enemy/:waypoint-index/:repath-countdown, col-* -> color-*, cfg
+    names spell out units and meaning. This is the dev-facing example
+    now.
+  - Play feel from the user's round: the punch became frontal (dot
+    cone ~+-78 deg around the pointer-facing) and the robot body AND
+    the punch both follow the pointer (twin-stick pattern: body
+    rotates to the cursor, walk cycle plays while WASD moves); point
+    blank always connects. Mobs keep separation distance via
+    overlap-sphere steering and carry a speed jitter at spawn. Jump
+    plays exactly one clip loop (framed clamped at Robot_Jump's 43
+    frames); punch pose holds for the full swing.
+  - Engine-suite learnings from the lane: the octagon keyboard sweep
+    stayed from the walk-facing cone round (also exercising
+    movement/anim states); kills now come through punch-point-blank
+    adjacency. One real ordering bug surfaced: pickups remove orb
+    bodies mid-frame and the orb list GC ran BEFORE the removals, so
+    draw read a dead id — the GC pass now runs right after its
+    removal code, the same rule the enemy pass already followed.
+  - Janet mechanics recorded for the next author: config defs are
+    values, not zero-arg functions ((cfg/name) throws), and tables
+    need their key argument ((state) throws) — both cost a compile
+    round here; read world/state directly and put into it.
+  - Gates: zig build test (module-path insert + the combat lane),
+    scripts/check, native FABULA_SHOT eyeballed; fbl/ stubs and
+    protocol.md untouched this round (no surface change).

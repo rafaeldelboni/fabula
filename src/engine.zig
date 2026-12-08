@@ -654,6 +654,12 @@ test "shadow-boxes port spawns gen-mesh geometry" {
 
 test "combat port runs the sensor/trigger proof lane" {
     const engine = try Engine.boot(.{});
+    // The example's module root (combat/* imports resolve under it) —
+    // the same insert the host harness applies from .scripts.
+    const modpath = try engine.eval(
+        "(array/insert module/paths 0 [\"examples/combat/scripts/:all:.janet\" :source nil])",
+    );
+    _ = modpath;
     defer engine.shutdown();
     // Stub GPU hooks, as the other port gates: gen + bake true, the
     // robot's animation present (the frame call is the host duty).
@@ -695,17 +701,33 @@ test "combat port runs the sensor/trigger proof lane" {
     const wave1 = try engine.eval("(length (fbl.phys/overlap-sphere [0 1 0] 30))");
     try std.testing.expect(c.janet_unwrap_number(wave1) >= 10);
 
-    // Melee-pulse lane: E (key 69) on the beat. Wave-1 mobs chase via
-    // find-path, park at the idle player, and the pulses damage/knock
-    // them (impulse shows as live velocities) until they die.
+    // Melee lane: E (key 69) on the beat while the player walks a slow
+    // octagon (the four direction key phases sweep the facing through
+    // all eight headings). Wave-1 mobs chase via find-path, and the
+    // pulses hit whatever sits in the robot's front cone until the
+    // field is clear; impulses show as live velocities.
+    const octagon = [8][]const u32{
+        &.{65}, &.{ 65, 87 }, &.{87}, &.{ 87, 68 },
+        &.{68}, &.{ 68, 83 }, &.{83}, &.{ 83, 65 },
+    };
     var lane: usize = 0;
     while (lane < 440) : (lane += 1) {
-        const beat = lane % 25 == 0;
-        engine.input.poll(.{ .keys = if (beat) &[_]u32{69} else &.{} });
-        engine.runFrame(1.0 / 60.0) catch |e| {
-            std.debug.print("DBG combat lane frame {d} failed {any}\n", .{ lane, e });
-            return e;
-        };
+        var held: [3]u32 = undefined;
+        var n: usize = 0;
+        // walk 12 frames to rotate the facing, then stand so the mobs
+        // catch up while a pulse can meet them in the front cone
+        if (lane % 55 < 12) {
+            for (octagon[(lane / 55) % 8]) |k| {
+                held[n] = k;
+                n += 1;
+            }
+        }
+        if (lane % 25 == 0) {
+            held[n] = 69;
+            n += 1;
+        }
+        engine.input.poll(.{ .keys = held[0..n] });
+        try engine.runFrame(1.0 / 60.0);
     }
 
     // The player entity survived with its ent/data hp (any contact
