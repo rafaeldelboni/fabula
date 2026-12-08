@@ -91,12 +91,15 @@
 (def turret-shot 9)
 (def wave-idle 3)
 
-# Player body: robot.glb animates by file order (Idle 0, Jump 1,
-# Punch 3, Walking 8; the load log prints the full list).
-(def anim-idle 0)
-(def anim-jump 1)
-(def anim-punch 3)
-(def anim-walk 8)
+# Player body: robot.glb animates by file order — Dance 0, Death 1,
+# Idle 2, Jump 3, No 4, Punch 5, Running 6, Sitting 7, Standing 8,
+# ThumbsUp 9, Walking 10, WalkJump 11, Wave 12, Yes 13 (the load log
+# prints the same list; count from there, not from a truncated one).
+(def anim-idle 2)
+(def anim-jump 3)
+(def anim-punch 5)
+(def anim-walk 10)
+(def punch-pose-frames 50)  # hold the punch clip roughly a full swing
 (def robot-scale 0.75)
 # capsule center -> feet (half-height + radius); the mesh origin is
 # the robot's feet, so the entity y is the drop regardless of scale.
@@ -133,6 +136,7 @@
 (var hazard-timer 0)
 (var hurt-timer 0)
 (var pulse-ring 0)
+(var punch-pose 0)
 (var beam-t 0)
 (def beam-from @[0 0 0])
 (def beam-to @[0 0 0])
@@ -400,12 +404,16 @@
         (fbl.ent/set-rot! player-mesh (yaw-quat player-yaw))
         # anim FSM: punch > jump > walk > idle
         (var want anim-idle)
-        (if (> pulse-ring 0)
+        (if (> punch-pose 0)
           (set want anim-punch)
           (if (not player-grounded)
             (set want anim-jump)
             (when player-moving (set want anim-walk))))
-        (when (not= want player-anim) (set player-anim want))
+        (when (not= want player-anim)
+          (set player-anim want)
+          # restart the clip (one counter wraps at the active anim's
+          # length; a carried-over counter would land mid-clip)
+          (set player-anim-frame 0))
         (set player-anim-frame (+ player-anim-frame 1))
         (fbl.render/anim-frame! robot-h player-anim player-anim-frame)))))
 
@@ -457,7 +465,8 @@
         (def [nx nz] (unit-xz (- (ep 0) (p 0)) (- (ep 2) (p 2))
                               (planar-dist ep (p 0) (p 2))))
         (damage-enemy! e pulse-dmg (* pulse-kick nx) (* pulse-kick nz))))
-    (set pulse-ring pulse-frames)))
+    (set pulse-ring pulse-frames)
+    (set punch-pose punch-pose-frames)))
 
 (defn beam-fire! []
   (when (fbl.input/just-pressed? :shoot)
@@ -665,6 +674,7 @@
 (defn decay-frame! [dt]
   (when (> hurt-timer 0) (set hurt-timer (max 0 (- hurt-timer dt))))
   (when (> pulse-ring 0) (set pulse-ring (- pulse-ring 1)))
+  (when (> punch-pose 0) (set punch-pose (- punch-pose 1)))
   (when (> beam-t 0) (set beam-t (- beam-t 1)))
   (set light-t (+ light-t dt))
   (when point-light
