@@ -2723,3 +2723,46 @@ Agents read this first; the latest entry is the current truth.
     it (NO_ASYNC list; carries jolt+zrecast so NOT script-only).
     Known pre-existing noise: the "failed command ... --listen=-" test
     line on a zero exit stays.
+- Same-day follow-up to step 10 (the user's review question on the
+  stale-id gotcha): the ordering fix stays (combat filters its step
+  lists right after the attack code, before the body-driven step
+  loop), but the list-GC pattern now has an engine-side guard:
+  `(fbl.ent/alive? id)` — true while the entity exists. The value is
+  the teardown sources a script cannot predict: origin cleanup from
+  another scene and netrepl clients removing bodies from the live
+  game. combat's filter-dead!/filter-dead-enemies! use set membership
+  AND the guard; scripting.md grew an "Entity lists (stale ids)"
+  section stating the discipline (filter before ent-state reads;
+  membership sets alone are not enough). Protocol entry + regenerated
+  stubs + an ent_api test (spawn/destroy/filter round-trip).
+  Gates: zig build test green including the combat lane, scripts/wasm
+  + web-guard green, FABULA_SHOT smoke-run unchanged.
+- Same-day follow-up 2 (the user's leak point on the same gotcha):
+  filtering gives the fast feedback but the membership sets collect
+  the old data — enemy-set/orb-set keep keys forever when a listed
+  body is removed by a teardown the script did not cause (netrepl
+  body-remove! on the live game, origin cleanup); only the script's
+  own kill path cleared them. combat now scrubs both sets every
+  filter pass (scrub-set!: walk keys, put-nil the ones whose
+  fbl.ent/alive? is false) — O(live set) per frame, so the sets stay
+  bounded. Engine side checked and clean: the ECS store is dense with
+  swap-removal (destroy frees the entry; ids are a monotonic counter
+  with no retained data), so wave churn leaks nothing; script bags
+  die with their entities through the destroy hook.
+- Same-day follow-up 3 (the user's call): the player body is now the
+  robot.glb skinned mesh instead of the script-drawn capsule. The
+  controller stays a CharacterVirtual; a script-owned :player mesh
+  entity mirrors its pose each frame (feet at capsule center minus
+  half-height+radius, yaw quaternion from the move heading) and the
+  anim surface drives an idle/walk/jump/punch state machine (file
+  order 0/8/1/3). The corner spectator went away: anim-frame! poses
+  are asset-scoped per handle, so the spectator would have mirrored
+  the player's pose — protocol.md's anim-frame! entry (and the
+  regenerated stub) now state that scoping explicitly. First-person
+  parks the mesh at [0 -100 0] until a per-entity hide knob exists
+  (none in the protocol; noted as a possible future fill). The engine
+  gate's player id shifted (spectator slot removed: character is
+  entity 15, its mesh entity 16). Gate + native FABULA_SHOT eyeballed
+  (feet planted, scale ~0.75 matches the capsule footprint; yaw
+  facing verified only for the idle stance — live walk-facing is for
+  the human's play check).

@@ -61,6 +61,18 @@ A reference Janet implementation ships with the engine (`scripts/lib/fsm.janet`)
 Query actions only. Key/gamepad mappings are data in one place. If you
 find raw key codes in gameplay code, move them to the input config.
 
+## Entity lists (stale ids)
+
+Scripts keep entity ids in their own lists (mobs, projectiles, pickups).
+Teardowns are immediate: `fbl.phys/body-remove!`, `fbl.ent/destroy!` and
+origin cleanup free the entity during the frame, and a netrepl client
+can remove entities from the running game at any time. Filter lists with
+`(fbl.ent/alive? id)` before loops that read ent state
+(`fbl.ent/get-pos`, `fbl.ent/data`, ...) — a stale id throws mid-frame.
+Filter right after the code that removes things (attacks, pickups),
+before the body-driven step loops; membership sets alone are not
+enough because any teardown source can hit a listed id.
+
 ## Live tuning (netrepl)
 
 Values the game reads every frame can be retuned live from a

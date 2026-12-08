@@ -103,6 +103,10 @@ keeps it and attaches handles. Game logic lives in scripts.
   from `fbl.render/load-gltf`), `:pos [x y z]`, `:rot [x y z w]`,
   `:scale [x y z]`, plus any script-private keys.
 - `(fbl.ent/destroy! id)`
+- `(fbl.ent/alive? id)` — true while the entity exists; the guard for
+  script-side id lists (teardowns are immediate, and a netrepl client
+  can remove entities from the live game — filter lists before any
+  ent-state read, dead ids throw)
 - `(fbl.ent/remove-by-origin! origin)` — bulk cleanup for level teardown
 - `(fbl.ent/set-pos! id [x y z])`, `(fbl.ent/get-pos id)`
 - `(fbl.ent/set-rot! id [x y z w])`, `(fbl.ent/get-rot id)`
@@ -196,7 +200,12 @@ steps characters — scripts only set velocities:
     asset (0 when none); `(fbl.render/anim-frame! handle anim frame)`
     — apply a pose per frame; `frame` is a script-owned counting value
     that the host wraps modulo the animation's keyframe count. Agent
-    fill flagged for veto (the shadowmap port's dancing robot).
+    fill flagged for veto (the shadowmap port's dancing robot). Poses
+    are asset-scoped: one animated mesh entity per handle — the combat
+    proof drives the player body's anims with a state
+    machine (idle/walk/jump/punch); a second animated entity on the
+    same handle would mirror the pose (share deliberately or load the
+    asset twice).
   - `(fbl.render/gen-mesh! spec color?)` -> mesh handle — a primitive
     mesh from a spec map (`{:kind :cube :size [w h d]}`, `{:kind
     :plane :size [w len res-x res-z]}`, `{:kind :sphere :size [radius

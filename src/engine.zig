@@ -710,7 +710,9 @@ test "combat port runs the sensor/trigger proof lane" {
 
     // The player entity survived with its ent/data hp (any contact
     // ticks kept it in range; the knockback path runs on every kill).
-    const hp = try engine.eval("(get (fbl.ent/data 16) :hp)");
+    // Character id 15: floor mesh (13) + pillar bake (14) precede it,
+    // the player robot-mesh entity follows (16).
+    const hp = try engine.eval("(get (fbl.ent/data 15) :hp)");
     const hpv = c.janet_unwrap_number(hp);
     try std.testing.expect(hpv >= 0 and hpv <= 100);
 

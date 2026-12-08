@@ -19,6 +19,7 @@ pub fn register(env: [*c]j.JanetTable, s: *State) fbl.Error!void {
     const mod = try fbl.module(env, "ent");
     j.janet_def(mod, "new!", j.janet_wrap_cfunction(&cfunNew), "(fbl.ent/new! origin props)\n\nSpawn an entity with the given origin (keyword/symbol/string) and props table/struct -> the entity id. Engine-managed prop keys: :mesh (a mesh handle from fbl.render/load-gltf), :pos [x y z], :rot [x y z w], :scale [x y z]. Any other keys become the entity's private data (see fbl.ent/data).");
     j.janet_def(mod, "destroy!", j.janet_wrap_cfunction(&cfunDestroy), "(fbl.ent/destroy! id)\n\nDestroy one entity. Mesh references release; GPU resources free when a handle's last user goes.");
+    j.janet_def(mod, "alive?", j.janet_wrap_cfunction(&cfunAlive), "(fbl.ent/alive? id)\n\nTrue while the entity exists. The guard for script-side id lists: teardowns are immediate (body-remove!, destroy!, origin cleanup, a netrepl client on the live game), so filter lists before any ent-state read — calls on dead ids throw.");
     j.janet_def(mod, "remove-by-origin!", j.janet_wrap_cfunction(&cfunRemoveByOrigin), "(fbl.ent/remove-by-origin! origin)\n\nBulk teardown of every entity with the given origin -> count removed. One call reloads a level or clears a group.");
     j.janet_def(mod, "set-pos!", j.janet_wrap_cfunction(&cfunSetPos), "(fbl.ent/set-pos! id [x y z])");
     j.janet_def(mod, "get-pos", j.janet_wrap_cfunction(&cfunGetPos), "(fbl.ent/get-pos id) -> [x y z]");
@@ -215,6 +216,13 @@ fn cfunDestroy(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     return j.janet_wrap_nil();
 }
 
+fn cfunAlive(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
+    j.janet_fixarity(argc, 1);
+    const st = state();
+    const e = idOf(argv[0], "alive?");
+    return j.janet_wrap_boolean(@as(c_int, if (st.store.alive(e)) 1 else 0));
+}
+
 fn cfunRemoveByOrigin(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     j.janet_fixarity(argc, 1);
     const st = state();
@@ -327,4 +335,21 @@ test "ent cfuns: spawn, data bag, transforms, teardown" {
     _ = try engine.eval("(fbl.ent/destroy! 4)");
     try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.ent/get-pos 4)"));
     try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.ent/data 4)"));
+}
+
+test "ent alive? guards stale list ids" {
+    const engine = try @import("engine.zig").Engine.boot(.{});
+    defer engine.shutdown();
+
+    const id = try engine.eval("(fbl.ent/new! :c {})");
+    try std.testing.expectEqual(@as(c_int, 1), j.janet_unwrap_integer(id));
+    try std.testing.expect(try engine.evalBoolean("(fbl.ent/alive? 1)"));
+
+    _ = try engine.eval("(fbl.ent/destroy! 1)");
+    try std.testing.expect(!try engine.evalBoolean("(fbl.ent/alive? 1)"));
+    // A live entity spawned after the dead one stays positive.
+    _ = try engine.eval("(fbl.ent/new! :c {})");
+    try std.testing.expect(try engine.evalBoolean(
+        "(and (fbl.ent/alive? 2) (not (fbl.ent/alive? 1)))",
+    ));
 }

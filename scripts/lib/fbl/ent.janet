@@ -2,6 +2,12 @@
 # tools/gen-fbl-stubs.janet (zig build gen-stubs). Do not edit by hand:
 # changes are overwritten. A running engine binds the real cfuns to
 # these names at boot; the surface is docs/protocol.md.
+(def alive?
+  "(fbl.ent/alive? id)
+
+True while the entity exists. The guard for script-side id lists: teardowns are immediate (body-remove!, destroy!, origin cleanup, a netrepl client on the live game), so filter lists before any ent-state read \xE2\x80\x94 calls on dead ids throw."
+  nil)
+
 (def data
   "(fbl.ent/data id)
 

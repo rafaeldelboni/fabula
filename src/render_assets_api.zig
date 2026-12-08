@@ -37,7 +37,7 @@ pub fn register(env: [*c]j.JanetTable, s: *render_assets.State) fbl.Error!void {
         mod,
         "anim-frame!",
         j.janet_wrap_cfunction(&cfunAnimFrame),
-        "(fbl.render/anim-frame! mesh-handle anim frame)\n\nApply a skinned-asset animation pose; call per frame with your own counting value, the host wraps it modulo the animation's keyframe count. Unknown handles/animations raise.",
+        "(fbl.render/anim-frame! mesh-handle anim frame)\n\nApply a skinned-asset animation pose; call per frame with your own counting value, the host wraps it modulo the animation's keyframe count. Unknown handles/animations raise. Poses are asset-scoped: one animated mesh entity per handle (share the pose deliberately or load the asset twice).",
     );
     j.janet_def(
         mod,

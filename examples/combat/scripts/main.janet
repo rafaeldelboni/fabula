@@ -6,9 +6,15 @@
 # through fbl.ent/data, impulse knockback with a stun window, and the
 # score HUD in fbl.draw/text!. Body-driven mobs read
 # fbl.phys/body-velocity to keep the falling component when a script
-# refreshes its control velocity each frame.
+# refreshes its control velocity each frame, and scrub their id lists
+# with fbl.ent/alive? (teardowns are immediate, so a list can hold a
+# dead id mid-frame or after a netrepl removal). The player body is
+# the robot.glb skinned mesh: a script-owned mesh entity mirrors the
+# controller pose and an anim state machine drives its animations
+# (idle/walk/jump/punch) — the pose surface is asset-scoped, so the
+# player is that handle's only animated user.
 #
-# Everything else rides the full surface: scene stack (:hud pushed over
+# everything else rides the full surface: scene stack (:hud pushed over
 # :arena, :pause with a zero delta factor, :gameover via switch!), the
 # wave director in the fbl.game/set-update! hook, navmesh bake +
 # find-path/random-point, gen-mesh! + bake! + robot.glb (gltf-nodes/
@@ -50,7 +56,6 @@
 (def turret-pos [18 0.75 11])
 (def hazard-center [-12 0 9])
 (def hazard-radius 2.4)
-(def robot-pos [14 0 -9])
 
 # --- gameplay constants ---
 (def player-hp 100)
@@ -86,6 +91,17 @@
 (def turret-shot 9)
 (def wave-idle 3)
 
+# Player body: robot.glb animates by file order (Idle 0, Jump 1,
+# Punch 3, Walking 8; the load log prints the full list).
+(def anim-idle 0)
+(def anim-jump 1)
+(def anim-punch 3)
+(def anim-walk 8)
+(def robot-scale 0.75)
+# capsule center -> feet (half-height + radius); the mesh origin is
+# the robot's feet, so the entity y is the drop regardless of scale.
+(def robot-feet-drop 0.8)
+
 # --- colors [r g b] ---
 (def col-floor [38 120 62])
 (def col-wall [70 70 78])
@@ -95,7 +111,6 @@
 (def col-barrel [90 90 100])
 (def col-hazard [190 60 40])
 (def col-hazard-wire [230 120 90])
-(def col-player [93 173 226])
 (def col-orb [170 240 170])
 (def col-shot [250 210 90])
 (def col-beam [120 220 255])
@@ -126,7 +141,11 @@
 (var point-light nil)
 (var spot-light nil)
 (var robot-h nil)
-(var robot-anim 0)
+(var player-mesh nil)
+(var player-anim 0)
+(var player-anim-frame 0)
+(var player-moving false)
+(var player-grounded false)
 (def enemies @[])
 (def enemy-set @{})
 (def orbs @[])
@@ -338,27 +357,57 @@
 
   # Warm pulsing point over the arena; destroy-arena! removes both
   # lights and the restart re-adds them.
-  (def spot (fbl.render/light-add!
-              {:kind :spot :pos [-12 6 9] :dir [0 -1 0] :color [1 0.35 0.25]
-               :intensity 1.2 :range 12 :inner-deg 18 :outer-deg 30}))
+  (set spot-light
+       (fbl.render/light-add!
+         {:kind :spot :pos [-12 6 9] :dir [0 -1 0] :color [1 0.35 0.25]
+          :intensity 1.2 :range 12 :inner-deg 18 :outer-deg 30}))
   (set point-light
        (fbl.render/light-add!
          {:kind :point :pos [0 7 0] :color [1 0.85 0.6] :intensity 0.6 :range 34}))
-  (set spot-light spot)
-
-  # Spectator robot (glTF + animation surface).
+  # The player body asset: glTF node data + animation set, the pose
+  # surface drives a state machine on spawn-player!'s mesh entity.
   (set robot-h (load-robot))
   (when robot-h
     (print "combat: robot nodes " (length (fbl.render/gltf-nodes robot-h))
-           " anims " (fbl.render/anim-count robot-h))
-    (fbl.ent/new! :level {:mesh robot-h :pos robot-pos})))
+           " anims " (fbl.render/anim-count robot-h))))
 
 (defn spawn-player! []
   (set player-id
        (fbl.phys/character-new!
          {:origin :player :pos player-spawn :half-height 0.5 :radius 0.3
           :max-slope-deg 50 :mass 20 :max-strength 300}))
-  (put (fbl.ent/data player-id) :hp player-hp))
+  (put (fbl.ent/data player-id) :hp player-hp)
+  # The controller body is invisible; a script-owned mesh entity mirrors
+  # the pose (anim-frame! poses are asset-scoped: one animated entity
+  # per handle, so the player is the robot's only user).
+  (when robot-h
+    (set player-mesh
+         (fbl.ent/new! :player {:mesh robot-h
+                                :pos [(player-spawn 0) (- (player-spawn 1) robot-feet-drop) (player-spawn 2)]
+                                :scale [robot-scale robot-scale robot-scale]}))))
+
+(defn yaw-quat [yaw]
+  [0 (math/sin (/ yaw 2)) 0 (math/cos (/ yaw 2))])
+
+(defn update-player-mesh! []
+  (when player-mesh
+    (if cam-first-person
+      # park the body out of view (no per-entity hide knob yet)
+      (fbl.ent/set-pos! player-mesh [0 -100 0])
+      (do
+        (def p (fbl.ent/get-pos player-id))
+        (fbl.ent/set-pos! player-mesh [(p 0) (- (p 1) robot-feet-drop) (p 2)])
+        (fbl.ent/set-rot! player-mesh (yaw-quat player-yaw))
+        # anim FSM: punch > jump > walk > idle
+        (var want anim-idle)
+        (if (> pulse-ring 0)
+          (set want anim-punch)
+          (if (not player-grounded)
+            (set want anim-jump)
+            (when player-moving (set want anim-walk))))
+        (when (not= want player-anim) (set player-anim want))
+        (set player-anim-frame (+ player-anim-frame 1))
+        (fbl.render/anim-frame! robot-h player-anim player-anim-frame)))))
 
 # --- player frame ---
 
@@ -369,12 +418,14 @@
   (def dx (+ (* forward-x fwd) (* right-x strafe)))
   (def dz (+ (* forward-z fwd) (* right-z strafe)))
   (def l (math/sqrt (+ (* dx dx) (* dz dz))))
+  (set player-moving (> l 0.0001))
   (var mv [0 0])
-  (when (> l 0.0001)
+  (when player-moving
     (set mv [(/ dx l) (/ dz l)])
     # camera yaw convention: 0 faces +z
     (set player-yaw (math/atan2 (mv 0) (mv 1))))
   (def grounded (fbl.phys/character-on-ground? player-id))
+  (set player-grounded grounded)
   (var vy (get (fbl.phys/character-velocity player-id) 1))
   (if (and (fbl.input/just-pressed? :jump) grounded)
     (set vy jump-speed)
@@ -521,20 +572,32 @@
         (fbl.phys/set-velocity! id [0 (v 1) 0])))))
 
 (defn filter-dead!
-  "Drop ids missing from the membership set."
+  "Drop ids gone from the membership set or already torn down."
   [list set-into]
   (var i (length list))
   (while (> i 0)
     (-- i)
-    (when (nil? (get set-into (get list i)))
+    (def id (get list i))
+    (when (or (nil? (get set-into id)) (not (fbl.ent/alive? id)))
       (array/remove list i))))
+
+(defn scrub-set!
+  "Drop keys whose entity no longer exists. Incremental GC for the
+  membership sets: teardowns the script did not cause (origin cleanup,
+  netrepl removal) leak keys into them, and the filters only shrink
+  the lists."
+  [t]
+  (each k (keys t)
+    (unless (fbl.ent/alive? k)
+      (put t k nil))))
 
 (defn filter-dead-enemies! []
   (var i (length enemies))
   (while (> i 0)
     (-- i)
     (def e (get enemies i))
-    (when (nil? (get enemy-set (e :id)))
+    (def id (e :id))
+    (when (or (nil? (get enemy-set id)) (not (fbl.ent/alive? id)))
       (array/remove enemies i))))
 
 (defn step-projectiles! []
@@ -606,11 +669,7 @@
   (set light-t (+ light-t dt))
   (when point-light
     (fbl.render/light-set! point-light
-                           {:intensity (+ 0.5 (* 0.25 (math/sin (* 2 light-t))))}))
-  (when robot-h
-    (when (> (fbl.render/anim-count robot-h) 0)
-      (set robot-anim (+ robot-anim 1))
-      (fbl.render/anim-frame! robot-h 0 robot-anim))))
+                           {:intensity (+ 0.5 (* 0.25 (math/sin (* 2 light-t))))})))
 
 # --- drawing ---
 
@@ -629,9 +688,6 @@
     (def z (+ (p 2) (* t (d 2))))
     (when (and (< (math/abs x) floor-half-x) (< (math/abs z) floor-half-z))
       (fbl.draw/sphere-wires! [x 0.05 z] 0.35 col-aim))))
-
-(defn player-color []
-  (if (> hurt-timer 0) col-hurt col-player))
 
 (defn draw-scene [frame]
   (fbl.draw/grid! 24 2)
@@ -664,9 +720,10 @@
   (each id orbs
     (def p (fbl.phys/body-pos id))
     (fbl.draw/sphere! p (+ 0.25 (* 0.06 (math/sin (/ frame 8)))) col-orb))
-  (when player-id
+  # the mesh entity IS the player body; a red ring flashes on hits
+  (when (and player-id (> hurt-timer 0))
     (def p (fbl.ent/get-pos player-id))
-    (fbl.draw/capsule! p 0.5 0.3 (player-color)))
+    (fbl.draw/sphere-wires! p 0.9 col-hurt))
   # pulse ring + beam flash
   (when (and player-id (> pulse-ring 0))
     (def p (fbl.ent/get-pos player-id))
@@ -718,6 +775,7 @@
   (set point-light nil)
   (set spot-light nil)
   (set robot-h nil)
+  (set player-mesh nil)
   (each origin [:level :player :enemies :crates :projectiles :orbs]
     (fbl.ent/remove-by-origin! origin))
   (array/clear enemies)
@@ -745,11 +803,14 @@
   (def frame (arg :frame))
   (move-player!)
   (camera-toggle!)
+  (update-player-mesh!)
   (melee-pulse!)
   (beam-fire!)
   # deaths from this frame's attacks leave the step lists first
   (filter-dead-enemies!)
   (filter-dead! orbs orb-set)
+  (scrub-set! enemy-set)
+  (scrub-set! orb-set)
   (pickups!)
   (hazard-poll! dt)
   (contacts! dt)

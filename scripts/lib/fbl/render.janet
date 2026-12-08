@@ -11,7 +11,7 @@ Number of skinned glTF animations on the asset (0 when none)."
 (def anim-frame!
   "(fbl.render/anim-frame! mesh-handle anim frame)
 
-Apply a skinned-asset animation pose; call per frame with your own counting value, the host wraps it modulo the animation's keyframe count. Unknown handles/animations raise."
+Apply a skinned-asset animation pose; call per frame with your own counting value, the host wraps it modulo the animation's keyframe count. Unknown handles/animations raise. Poses are asset-scoped: one animated mesh entity per handle (share the pose deliberately or load the asset twice)."
   nil)
 
 (def bake!
