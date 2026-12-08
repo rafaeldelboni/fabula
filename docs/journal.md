@@ -2809,3 +2809,20 @@ Agents read this first; the latest entry is the current truth.
   - Gates: zig build test (module-path insert + the combat lane),
     scripts/check, native FABULA_SHOT eyeballed; fbl/ stubs and
     protocol.md untouched this round (no surface change).
+- Same-day follow-up 5 (user play feedback): pointer lock + pose rates.
+  - Linux cursor: the real cursor could leave the window and the aim
+    froze (the window stops feeding positions). The harness gained a
+    `cursor_locked` run option (raylib DisableCursor: hidden pointer,
+    virtualized relative deltas keep feeding past the window edge);
+    combat turns it on. Orbit-drag demos keep the visible cursor.
+  - Punch pose now plays at double advance (full swing ~0.4 s,
+    holding the last pose), jump at half advance so its one loop
+    spans the physical airtime (~1.33 s at the character's jump
+    speed) instead of finishing early. Mechanic: poses advance in
+    half-frame units (config has walk/punch/jump advances); the
+    integer pose frame is the accumulator / 2 — anim-frame!'s
+    :frame wants non-negative integers, so the rate lives in an
+    accumulator, not a float frame.
+  - Gates: zig build test, scripts/check native+wasm+web-guard,
+    FABULA_SHOT eyeballed (punch mid-swing + hurt flash at frame
+    110).

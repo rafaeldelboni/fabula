@@ -55,6 +55,11 @@ pub const Opts = struct {
     // the left button to an action (physics-shapes fires on click) pass
     // the right button (code 1) for the old right-drag-orbit UX.
     orbit_button: c_int = 0,
+    // Hide the OS pointer and lock it to the window (raylib disables +
+    // virtualizes it): mouse positions keep feeding from relative deltas
+    // even where the real cursor would leave the window (Linux). Aim
+    // games want this; orbit-drag demos keep the visible cursor.
+    cursor_locked: bool = false,
 };
 
 // FABULA_MAXFPS=<n> overrides the 60 fps cap; 0 uncaps (raylib target 0).
@@ -828,6 +833,7 @@ pub fn run(opts: Opts) !void {
     // Window first: load-gltf runs from scripts and needs a live GL
     // context behind the loader hook.
     rl.InitWindow(opts.width, opts.height, opts.title.ptr);
+    if (opts.cursor_locked) rl.DisableCursor();
     rl.SetTargetFPS(targetFps());
 
     const lit = lit_shader.load();

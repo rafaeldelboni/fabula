@@ -43,7 +43,7 @@
 (def punch-damage 60)
 (def punch-knockback 14)
 (def punch-ring-frames 16)
-(def punch-pose-frames 50)  # hold the punch clip roughly a full swing
+(def punch-pose-frames 26)  # hold the punch clip roughly a full swing
 (def punch-point-blank 0.9)  # inside this range the punch always connects
 (def melee-front-dot 0.2)  # facing-cone threshold (~+-78 degrees)
 (def mob-avoid-radius 1.2)  # mobs keep this much space to each other
@@ -73,6 +73,14 @@
 (def anim-punch 5)
 (def anim-walk 10)
 (def anim-jump-frame-length 42)  # Robot_Jump = 43 frames; play one loop
+# Poses advance in half-frame units per rendered frame (2 = one clip
+# frame per rendered frame): the punch swing is double speed, the jump
+# is half speed so its single loop spans the physical airtime (~1.33 s
+# at the character's jump speed) instead of ending early.
+(def pose-advance-walk 2)
+(def pose-advance-punch 4)
+(def pose-advance-jump 1)
+(def punch-pose-frame-limit 50)  # punch clip = 51 frames, hold the last
 (def robot-scale 0.75)
 # capsule center -> feet (half-height + radius); the mesh origin is
 # the robot's feet, so the entity y is this drop regardless of scale.

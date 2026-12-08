@@ -34,6 +34,7 @@
     :wave-cooldown 0
     # -- player body animation --
     :player-anim-index 0
+    :player-pose-accumulator 0
     :player-anim-frame 0
     # -- turret / lights --
     :turret-cooldown 1

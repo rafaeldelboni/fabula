@@ -156,14 +156,25 @@
           (put world-table :player-anim-index wanted-anim)
           # restart the clip (one counter wraps at the active anim's
           # length; a carried-over counter would land mid-clip)
+          (put world-table :player-pose-accumulator 0)
           (put world-table :player-anim-frame 0))
-        (put world-table :player-anim-frame
-             (+ 1 (world-table :player-anim-frame)))
-        # one loop per jump: hold the last pose until the feet land
-        (when (= (world-table :player-anim-index) cfg/anim-jump)
-          (put world-table :player-anim-frame
-               (min (world-table :player-anim-frame)
-                    cfg/anim-jump-frame-length)))
+        # pose advance in half-frame units: walk/idle one clip frame per
+        # rendered frame, punch double speed, jump half speed so its
+        # single loop spans the airtime
+        (var pose-advance cfg/pose-advance-walk)
+        (when (= wanted-anim cfg/anim-punch)
+          (set pose-advance cfg/pose-advance-punch))
+        (when (= wanted-anim cfg/anim-jump)
+          (set pose-advance cfg/pose-advance-jump))
+        (put world-table :player-pose-accumulator
+             (+ pose-advance (world-table :player-pose-accumulator)))
+        (var pose-frame (div (world-table :player-pose-accumulator) 2))
+        # one-shot clips hold their last pose instead of looping
+        (when (= wanted-anim cfg/anim-jump)
+          (set pose-frame (min pose-frame cfg/anim-jump-frame-length)))
+        (when (= wanted-anim cfg/anim-punch)
+          (set pose-frame (min pose-frame cfg/punch-pose-frame-limit)))
+        (put world-table :player-anim-frame pose-frame)
         (fbl.render/anim-frame!
           (world-table :robot-handle)
           (world-table :player-anim-index)
