@@ -526,6 +526,9 @@ pub const Harness = struct {
     held_keys: [384]u32 = undefined,
     held_buttons: [8]u32 = undefined,
     axes: [16]f32 = .{0} ** 16,
+
+    // Cursor-lock virtual pointer (owned by the feed; spawns at center)
+    lock_pointer: ?[2]f32 = null,
 };
 
 // On web the rAF callback runs with the harness on the heap forever.
@@ -582,34 +585,42 @@ fn frameOnce(h: *Harness) void {
     // Wheel zoom is the same story.
     if (rl.IsMouseButtonDown(opts.orbit_button)) {
         const d = rl.GetMouseDelta();
-        e.cam.rotatePointer(d.x, d.y);
+        // Raw motion (the locked cursor) has no OS acceleration, so the
+        // same pixels spin the orbit much faster — damp it there.
+        const orbit_scale: f32 = if (opts.cursor_locked) 0.45 else 1.0;
+        e.cam.rotatePointer(d.x * orbit_scale, d.y * orbit_scale);
     }
     e.cam.zoomPointer(rl.GetMouseWheelMove());
 
     // Device feed for the camera surface: pointer pixel position and
-    // viewport back the screen-ray picking cfun.
-    var mouse = rl.GetMousePosition();
+    // viewport back the screen-ray picking cfun. Under the cursor lock
+    // the pointer is harness-owned: the GLFW-disabled pointer reports
+    // raw, unbounded desktop coordinates (raylib never clamps them),
+    // so the feed integrates frame deltas into a virtual pointer
+    // clamped to the window — no desktop distance to re-traverse, no
+    // warp eating deltas; raylib's raw position is never read and the
+    // hidden OS pointer roaming the desktop is irrelevant (deltas
+    // keep flowing).
+    var pointer: [2]f32 = .{ rl.GetMousePosition().x, rl.GetMousePosition().y };
     if (opts.cursor_locked) {
-        // The GLFW-disabled pointer reports raw, unbounded desktop
-        // coordinates (raylib never clamps them, and the pointer is
-        // hidden, so nothing marks the drift). Integrate the frame
-        // delta into a virtual pointer clamped inside the window and
-        // warp the hidden cursor back in on an edge — deltas then keep
-        // flowing from the recentered origin instead of dying off-floor.
-        const lock_delta = rl.GetMouseDelta();
-        mouse.x = std.math.clamp(
-            mouse.x + lock_delta.x,
+        const aim_delta = rl.GetMouseDelta();
+        const owned = h.lock_pointer orelse [2]f32{
+            @as(f32, @floatFromInt(rl.GetScreenWidth())) / 2.0,
+            @as(f32, @floatFromInt(rl.GetScreenHeight())) / 2.0,
+        };
+        pointer[0] = std.math.clamp(
+            owned[0] + aim_delta.x,
             2,
             @as(f32, @floatFromInt(rl.GetScreenWidth() - 2)),
         );
-        mouse.y = std.math.clamp(
-            mouse.y + lock_delta.y,
+        pointer[1] = std.math.clamp(
+            owned[1] + aim_delta.y,
             2,
             @as(f32, @floatFromInt(rl.GetScreenHeight() - 2)),
         );
-        rl.SetMousePosition(@intFromFloat(mouse.x), @intFromFloat(mouse.y));
+        h.lock_pointer = pointer;
     }
-    e.cam.pointer = .{ mouse.x, mouse.y };
+    e.cam.pointer = .{ pointer[0], pointer[1] };
     e.cam.viewport = .{
         @floatFromInt(rl.GetScreenWidth()),
         @floatFromInt(rl.GetScreenHeight()),
