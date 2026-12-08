@@ -27,11 +27,13 @@ pub fn register(env: [*c]j.JanetTable, s: *State) fbl.Error!void {
     j.janet_def(mod, "body-remove!", j.janet_wrap_cfunction(&cfunBodyRemove), "(fbl.phys/body-remove! id)\n\nRemove a body (and its entity). The id came from fbl.phys/body-add!.");
     j.janet_def(mod, "body-pos", j.janet_wrap_cfunction(&cfunBodyPos), "(fbl.phys/body-pos id) -> [x y z]");
     j.janet_def(mod, "body-rot", j.janet_wrap_cfunction(&cfunBodyRot), "(fbl.phys/body-rot id) -> [x y z w]");
+    j.janet_def(mod, "body-velocity", j.janet_wrap_cfunction(&cfunBodyVelocity), "(fbl.phys/body-velocity id) -> [x y z]\n\nCurrent linear velocity (read side); set-velocity!/apply-impulse! write.");
     j.janet_def(mod, "set-pos!", j.janet_wrap_cfunction(&cfunSetPos), "(fbl.phys/set-pos! id [x y z])\n\nTeleport a body (activates it).");
     j.janet_def(mod, "set-velocity!", j.janet_wrap_cfunction(&cfunSetVelocity), "(fbl.phys/set-velocity! id [x y z])");
     j.janet_def(mod, "apply-impulse!", j.janet_wrap_cfunction(&cfunApplyImpulse), "(fbl.phys/apply-impulse! id [x y z])\n\nAdd an impulse (N*s) to a body; activates it first.");
     j.janet_def(mod, "set-gravity!", j.janet_wrap_cfunction(&cfunSetGravity), "(fbl.phys/set-gravity! [x y z])\n\nWorld gravity defaults to [0 -9.81 0].");
     j.janet_def(mod, "raycast", j.janet_wrap_cfunction(&cfunRaycast), "(fbl.phys/raycast from to)\n\nFirst hit along from -> to -> {:body :pos :normal :dist} or nil. Runs against the current world state, safe between steps.");
+    j.janet_def(mod, "overlap-sphere", j.janet_wrap_cfunction(&cfunOverlapSphere), "(fbl.phys/overlap-sphere pos radius)\n\nEntity ids of bodies and characters whose bounds intersect the sphere at pos (bounds-accurate: shape AABBs, never exact hulls; includes statics — filter against your own id sets). Runs between steps like raycast. Sensor/trigger zones are script polls at a position + radius; every other contact question stays collision semantics (bodies solve it).");
     j.janet_def(mod, "character-new!", j.janet_wrap_cfunction(&cfunCharacterNew), "(fbl.phys/character-new! props)\n\nSpawn a character controller (CharacterVirtual) -> entity id. Props: :origin (required), :pos [x y z] (capsule center), :half-height, :radius, :max-slope-deg, :mass, :max-strength. The engine steps characters; scripts only set velocities.");
     j.janet_def(mod, "character-set-velocity!", j.janet_wrap_cfunction(&cfunCharacterSetVelocity), "(fbl.phys/character-set-velocity! id [x y z])");
     j.janet_def(mod, "character-velocity", j.janet_wrap_cfunction(&cfunCharacterVelocity), "(fbl.phys/character-velocity id) -> [x y z]");
@@ -106,6 +108,9 @@ fn state() *State {
 }
 
 var msg_buf: [256]u8 = undefined;
+
+// Scratch for overlap-sphere (single caller per frame; cleared per call).
+var overlaps: std.ArrayListUnmanaged(physics.Entity) = .empty;
 
 fn numberAt(v: j.Janet, i: i32, comptime fname: []const u8, what: []const u8) f32 {
     const item = j.janet_get(v, j.janet_wrap_integer(i));
@@ -269,6 +274,11 @@ fn cfunBodyRot(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     const e = idOf(argv[0], "body-rot");
     return tuple4(state().world.rotOf(bodyFor(e, "body-rot")));
 }
+fn cfunBodyVelocity(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
+    j.janet_fixarity(argc, 1);
+    const e = idOf(argv[0], "body-velocity");
+    return tuple3(state().world.linearVelocityOf(bodyFor(e, "body-velocity")));
+}
 
 fn cfunSetPos(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     j.janet_fixarity(argc, 2);
@@ -319,6 +329,23 @@ fn cfunRaycast(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     const dist = hit.fraction * @sqrt(dx * dx + dy * dy + dz * dz);
     j.janet_put(table, j.janet_ckeywordv("dist"), j.janet_wrap_number(dist));
     return table;
+}
+
+fn cfunOverlapSphere(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
+    j.janet_fixarity(argc, 2);
+    const st = state();
+    const pos = readVecN(argv[0], 3, "overlap-sphere", "pos");
+    if (j.janet_checktype(argv[1], j.JANET_NUMBER) == 0)
+        j.janet_panic("fbl.phys/overlap-sphere: radius must be a number");
+    const radius: f32 = @floatCast(j.janet_unwrap_number(argv[1]));
+    if (!(radius > 0)) j.janet_panic("fbl.phys/overlap-sphere: radius must be positive");
+    overlaps.clearRetainingCapacity();
+    st.world.overlapSphere(pos, radius, &overlaps, st.allocator) catch
+        j.janet_panic("fbl.phys/overlap-sphere: out of memory");
+    const arr = j.janet_array(@intCast(overlaps.items.len));
+    for (overlaps.items) |e|
+        j.janet_array_push(arr, j.janet_wrap_integer(@intCast(e.id())));
+    return j.janet_wrap_array(arr);
 }
 
 fn cfunCharacterNew(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
@@ -483,4 +510,35 @@ test "phys cfuns: character controller through the engine loop" {
     // character remove frees the entity too.
     _ = try engine.eval("(fbl.phys/character-remove! 2)");
     try testing.expectError(error.EvalFailed, engine.eval("(fbl.ent/get-pos 2)"));
+}
+
+test "phys overlap-sphere: ids, filtering and validation" {
+    const engine = try test_engine.Engine.boot(.{});
+    defer engine.shutdown();
+
+    _ = try engine.eval(
+        "(fbl.phys/body-add! {:origin :level :shape {:kind :box :size [15 0.5 15]} :pos [0 -0.5 0] :motion :static :restitution 0})",
+    );
+    _ = try engine.eval(
+        "(fbl.phys/body-add! {:origin :props :shape {:kind :box :size [0.5 0.5 0.5]} :pos [3 0.5 0] :mass 4})",
+    );
+    _ = try engine.eval(
+        "(fbl.phys/character-new! {:origin :player :pos [-3 0.8 0] :half-height 0.5 :radius 0.3 :mass 20})",
+    );
+
+    // Wide query: both bodies and the character, ids only.
+    const hits = try engine.eval("(fbl.phys/overlap-sphere [0 1 0] 5)");
+    try testing.expectEqual(@as(i32, 3), c.janet_length(hits));
+
+    // The crate only: id 2 (player id 3).
+    const crate_only = try engine.eval("(fbl.phys/overlap-sphere [3 0.5 0] 0.2)");
+    try testing.expectEqual(@as(i32, 1), c.janet_length(crate_only));
+    try testing.expectEqual(@as(f64, 2), c.janet_unwrap_number(c.janet_get(crate_only, c.janet_wrap_integer(0))));
+
+    // Nothing up high.
+    const high = try engine.eval("(fbl.phys/overlap-sphere [0 6 0] 1.5)");
+    try testing.expectEqual(@as(i32, 0), c.janet_length(high));
+
+    try testing.expectError(error.EvalFailed, engine.eval("(fbl.phys/overlap-sphere [0 0 0] 0)"));
+    try testing.expectError(error.EvalFailed, engine.eval("(fbl.phys/overlap-sphere [0 0] 5)"));
 }

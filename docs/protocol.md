@@ -110,7 +110,9 @@ keeps it and attaches handles. Game logic lives in scripts.
 - `(fbl.ent/data id)` -> the per-entity mutable table (FSM state,
   timers, counters). Engine-owned; value-level immutability discipline:
   keep immutable values inside and swap whole values. Event hooks are
-  intentionally open until gameplay proves the need.
+  intentionally open until gameplay proves the need. Bodies and
+  characters spawn without a bag; reading data materializes one on
+  demand (the combat proof hangs :hp on phys entities).
 
 ## fbl.input/ — action-based
 
@@ -141,12 +143,23 @@ never step physics.
     mesh props go through a convex hull shape (to come with Phase 5
     colliders).
 - `(fbl.phys/body-remove! id)`, `(fbl.phys/body-pos id)`,
-  `(fbl.phys/body-rot id)`, `(fbl.phys/set-pos! id [x y z])`,
+  `(fbl.phys/body-rot id)`, `(fbl.phys/body-velocity id) -> [x y z]`,
+  `(fbl.phys/set-pos! id [x y z])`,
   `(fbl.phys/set-velocity! id [x y z])`,
   `(fbl.phys/apply-impulse! id [x y z])`,
   `(fbl.phys/set-gravity! [x y z])`
 - `(fbl.phys/raycast from to)` -> hit table
   `{:body :pos :normal :dist}` or nil; runs between steps
+- `(fbl.phys/overlap-sphere pos radius)` -> array of entity ids (bodies
+  and characters) whose bounds intersect the sphere at pos —
+  bounds-accurate (shape AABBs, never exact hulls), statics included,
+  so scripts filter against their own id sets. Runs between steps like
+  raycast. Sensor/trigger logic is script polls at a position + radius
+  from here: a zone trigger is a poll at the zone center each frame,
+  an area attack is a poll around the attacker; bodies solving
+  collisions remain the engine's job (proof: examples/combat). Agent
+  fill flagged for veto (the combat proof example's sensor/trigger
+  gap).
 
 Character controller (CharacterVirtual under the hood); the engine
 steps characters — scripts only set velocities:
@@ -341,6 +354,9 @@ crate push, orbit-center camera follow). Item 6 landed the light-cfun
 shader hookup (directional + point + spot + the caster slot) and the
 shadowmap/shadow-boxes ports, then the primitive-mesh surface
 (gen-mesh!, bake!, mesh-bounds — agent fills flagged for veto) and the
-batch-view port. Debug harness flags (`FABULA_*`) stay out of the
+batch-view port. The combat proof target (item 10) landed
+fbl.phys/overlap-sphere and fbl.phys/body-velocity plus the demand
+growth of fbl.ent/data bags for phys entities (all flagged for veto in
+their entries). Debug harness flags (`FABULA_*`) stay out of the
 protocol — example-host concerns. Game host cfuns (e.g. batchview/lights,
 navphysics/probe) stay outside the fbl.* tree per the namespacing rule.

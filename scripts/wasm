@@ -631,7 +631,41 @@ emcc "$TMP/input-demo.o" "$TMP/janet.o" "$TMP/rcore.o" "$TMP/rshapes.o" \
     --preload-file examples/input-demo/scripts@/examples/input-demo/scripts \
     -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE
 
-echo "wasm ok: $OUT/fabula-triangle.html $OUT/fabula-gltf-view.html $OUT/fabula-batch-view.html $OUT/fabula-shadow-boxes.html $OUT/fabula-shadowmap.html $OUT/fabula-physics-shapes.html $OUT/fabula-nav-agents.html $OUT/fabula-nav-physics.html $OUT/fabula-hello-main.html $OUT/fabula-input-demo.html"
+# combat: the protocol proof target (combat + score) as a
+# pure Janet script over the harness. Both seams compile in
+# (features_phys_nav): jolt for fbl.phys, zrecast for fbl.nav. Same
+# stack/bundle shape as the nav-physics bundle.
+"$ZIG" build-obj -OReleaseSafe -target wasm32-freestanding \
+    --dep host --dep engine \
+    -Mroot=examples/combat/main.zig \
+    --dep engine --dep raylib_h --dep raymath --dep features --dep zjolt --dep zrecast \
+    -Mhost=src/host.zig \
+    --dep raylib_h --dep raymath --dep features --dep zjolt --dep zrecast \
+    -Mengine=src/engine.zig \
+    -Mraylib_h=src/raylib_h.zig \
+    -Mraymath=src/raymath_h.zig \
+    -Mfeatures=$TMP/features_phys_nav.zig \
+    --dep zphysics_options \
+    -Mzjolt=vendor/zjolt/src/zphysics.zig \
+    -Mzphysics_options="$TMP/zjolt_options.zig" \
+    --dep zrecast_options \
+    -Mzrecast=vendor/zrecast/src/zrecast.zig \
+    -Mzrecast_options="$TMP/zrecast_options.zig" \
+    -Ivendor/zjolt/libs/JoltC -I"$EMSDK/upstream/emscripten/cache/sysroot/include" \
+    -femit-bin="$TMP/combat.o"
+
+emcc "$TMP/combat.o" "$TMP/janet.o" "$TMP/zrecast.a" "$TMP/joltc.a" "$TMP/rcore.o" "$TMP/rshapes.o" \
+    "$TMP/rtextures.o" "$TMP/rtext.o" "$TMP/rmodels.o" \
+    -o "$OUT/fabula-combat.html" \
+    --shell-file "$R/minshell.html" \
+    --preload-file scripts/lib@/scripts/lib \
+    --preload-file examples/combat/scripts@/examples/combat/scripts \
+    --preload-file assets/examples/robot.glb@/robot.glb \
+    -sDEFAULT_TO_CXX \
+    -sSTACK_SIZE=8388608 \
+    -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE_NO_ASYNC
+
+echo "wasm ok: $OUT/fabula-triangle.html $OUT/fabula-gltf-view.html $OUT/fabula-batch-view.html $OUT/fabula-shadow-boxes.html $OUT/fabula-shadowmap.html $OUT/fabula-physics-shapes.html $OUT/fabula-nav-agents.html $OUT/fabula-nav-physics.html $OUT/fabula-combat.html $OUT/fabula-hello-main.html $OUT/fabula-input-demo.html"
 
 # Web hot reload reachability: the shells fetch /examples/... next to
 # the bundle, and the save must edit the REAL source file, so the

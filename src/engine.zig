@@ -652,6 +652,79 @@ test "shadow-boxes port spawns gen-mesh geometry" {
     try std.testing.expectEqual(@as(usize, 13), engine.ent.store.entries.items.len);
 }
 
+test "combat port runs the sensor/trigger proof lane" {
+    const engine = try Engine.boot(.{});
+    defer engine.shutdown();
+    // Stub GPU hooks, as the other port gates: gen + bake true, the
+    // robot's animation present (the frame call is the host duty).
+    const st = engine.assets;
+    const G = struct {
+        fn gen(_: *anyopaque, _: u32, _: render_assets.GenSpec) bool {
+            return true;
+        }
+    };
+    st.setGenHooks(.{ .ctx = @ptrCast(st), .gen = G.gen });
+    const A = struct {
+        fn count(_: *anyopaque, _: u32) callconv(.c) c_int {
+            return 1;
+        }
+        fn frame(_: *anyopaque, _: u32, _: c_int, _: c_int) callconv(.c) void {}
+    };
+    st.setAnimHooks(.{ .ctx = @ptrCast(st), .count = A.count, .frame = A.frame });
+    const B = struct {
+        fn bake(_: *anyopaque, _: u32, _: []const render_assets.BakeEntry) bool {
+            return true;
+        }
+    };
+    st.setBakeHooks(.{ .ctx = @ptrCast(st), .bake = B.bake });
+
+    _ = try engine.evalFile("examples/combat/scripts/main.janet");
+    var i: usize = 0;
+    while (i < 60) : (i += 1) try engine.runFrame(1.0 / 60.0);
+    const w = engine.phys.?.world;
+    // floor + 4 walls + 4 pillars + 2 crates + turret + wave 1
+    try std.testing.expect(w.linkCount() >= 15);
+    try std.testing.expectEqual(@as(usize, 1), w.characterCount());
+    try std.testing.expect(engine.nav.?.navmesh != null);
+    // Mesh-carrying entities: floor plane, baked pillar batch, robot
+    // (bodies and characters live in the store without meshes).
+    try std.testing.expectEqual(@as(usize, 3), engine.ent.meshes.count());
+
+    // Wave 1 spawned around the player; overlap query counts links +
+    // the player character.
+    const wave1 = try engine.eval("(length (fbl.phys/overlap-sphere [0 1 0] 30))");
+    try std.testing.expect(c.janet_unwrap_number(wave1) >= 10);
+
+    // Melee-pulse lane: E (key 69) on the beat. Wave-1 mobs chase via
+    // find-path, park at the idle player, and the pulses damage/knock
+    // them (impulse shows as live velocities) until they die.
+    var lane: usize = 0;
+    while (lane < 440) : (lane += 1) {
+        const beat = lane % 25 == 0;
+        engine.input.poll(.{ .keys = if (beat) &[_]u32{69} else &.{} });
+        engine.runFrame(1.0 / 60.0) catch |e| {
+            std.debug.print("DBG combat lane frame {d} failed {any}\n", .{ lane, e });
+            return e;
+        };
+    }
+
+    // The player entity survived with its ent/data hp (any contact
+    // ticks kept it in range; the knockback path runs on every kill).
+    const hp = try engine.eval("(get (fbl.ent/data 16) :hp)");
+    const hpv = c.janet_unwrap_number(hp);
+    try std.testing.expect(hpv >= 0 and hpv <= 100);
+
+    // The kill path ran: the HUD's kills text counted at least one.
+    var kills: i64 = -1;
+    for (engine.draw.items.items) |item| {
+        if (item.kind == .text and std.mem.startsWith(u8, item.text, "kills: ")) {
+            kills = std.fmt.parseInt(i64, item.text["kills: ".len..], 10) catch -1;
+        }
+    }
+    try std.testing.expect(kills > 0);
+    try std.testing.expect(engine.draw.items.items.len > 20);
+}
+
 fn zero() i32 {
     return 0;
 }

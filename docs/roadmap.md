@@ -288,10 +288,30 @@ Restart plan (session boundaries flex). NEXT SESSION starts at 2.
    reloads (same machinery as native; save a script, the running
    wasm re-evaluates it). Gate: scripts/web-hotreload (save +
    re-eval + fix + second reload, asserted in-browser).
-10. Proof targets from the protocol day: combat (sensors/triggers,
-    health in ent/data, impulse knockback) and score (HUD). Their
-    known gaps (text/HUD surface, sensor/trigger overlap) get a mini
-    tuning round when they are reached.
+10. [x] Proof targets (2026-12-08): combat (sensors/triggers, health in
+    ent/data, impulse knockback) and score (HUD) as
+    examples/combat — a pure Janet script over the harness: hazard
+    zone / melee pulse / pickups / projectile proximity / enemy aggro
+    are overlap-sphere polls, hp hangs on phys entities through
+    fbl.ent/data, kills knock bodies away with apply-impulse! + a stun
+    window, and the HUD is fbl.draw/text!. The example rides the rest
+    of the surface for coverage: scene stack (push!/pop! + pause over a
+    zero delta factor, gameover via switch!), wave director in the
+    fbl.game/set-update! hook, nav bake/find-path/random-point,
+    gen-mesh! + bake! + robot.glb (gltf-nodes/anim-count/anim-frame!),
+    point+spot lights, camera follow/first-person, screen-ray picking,
+    raycast turret LOS and beam. The known gap (sensor/trigger
+    overlap) got its mini tuning round, plus two lessons the example
+    forced, all flagged for veto in protocol.md:
+    `(fbl.phys/overlap-sphere pos radius)` (body/character bounds
+    query, between steps — the sensor/trigger surface),
+    `(fbl.phys/body-velocity id)` (read side; body-driven mobs refresh
+    control velocity per frame and would otherwise eat the falling
+    component), and fbl.ent/data materializing a bag on demand for
+    entities spawned by fbl.phys (health on bodies). Engine gate: the
+    combat script runs in the engine suite (stub GPU hooks) with an
+    injected-key melee lane; kills land in the HUD text. Native
+    ReleaseSafe + wasm bundle (phys+nav, NO_ASYNC) green.
 11. [x] Agent-refactor (flagged by the item-6 review, 2026-12-08; the
     agent does it, the human reviews): ALL TAGGED-TUPLE data shapes
     in the cfun surface go map-first — the human rejects

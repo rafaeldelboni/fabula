@@ -273,8 +273,14 @@ fn cfunData(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     j.janet_fixarity(argc, 1);
     const st = state();
     const e = idOf(argv[0], "data");
-    const bag = st.data.get(e.id()) orelse
-        j.janet_panic("fbl.ent/data: unknown entity id");
+    // Bodies and characters spawn without a bag; materialize one on
+    // demand so scripts can hang gameplay state on phys entities.
+    if (st.data.get(e.id())) |existing| return existing;
+    if (!st.store.alive(e)) j.janet_panic("fbl.ent/data: unknown entity id");
+    const bag = j.janet_wrap_table(j.janet_table(8));
+    j.janet_gcroot(bag);
+    st.data.put(st.allocator, e.id(), bag) catch
+        j.janet_panic("fbl.ent/data: out of memory");
     return bag;
 }
 

@@ -172,6 +172,20 @@ fn quatRotateInv(q: [4]f32, v: [3]f32) [3]f32 {
     return quatRotate(.{ -q[0], -q[1], -q[2], q[3] }, v);
 }
 
+fn sphereVsAabb(c: [3]f32, r2: f32, min_b: anytype, max_b: anytype) bool {
+    var d2: f32 = 0;
+    inline for (0..3) |i| {
+        const dmin = c[i] - min_b[i];
+        if (dmin < 0) {
+            d2 += dmin * dmin;
+        } else {
+            const dmax = c[i] - max_b[i];
+            if (dmax > 0) d2 += dmax * dmax;
+        }
+    }
+    return d2 <= r2;
+}
+
 pub const World = struct {
     allocator: std.mem.Allocator,
     physics: *zphy.PhysicsSystem,
@@ -301,7 +315,13 @@ pub const World = struct {
         store.transform(entity).?.pos = desc.pos;
         const character = try self.allocator.create(Character);
         errdefer self.allocator.destroy(character);
-        character.* = .{ .world = self, .entity = entity, .impl = impl };
+        character.* = .{
+            .world = self,
+            .entity = entity,
+            .impl = impl,
+            .half_height = desc.half_height,
+            .radius = desc.radius,
+        };
         try self.characters.append(self.allocator, character);
         return character;
     }
@@ -320,6 +340,37 @@ pub const World = struct {
     // Writes each character's position into its linked entity transform.
     pub fn syncCharacters(self: *World, store: *ecs.Store) void {
         for (self.characters.items) |character| character.syncEntity(store);
+    }
+
+    // Sphere overlap against the current world state (between steps,
+    // like raycast): linked bodies by shape AABB, characters by capsule
+    // AABB. Overlapping entity ids append to `out` — broad query; the
+    // caller filters (sensor/trigger logic is script-side).
+    pub fn overlapSphere(
+        self: *World,
+        center: [3]f32,
+        radius: f32,
+        out: *std.ArrayListUnmanaged(ecs.Entity),
+        allocator: std.mem.Allocator,
+    ) !void {
+        const r2 = radius * radius;
+        for (self.links.items) |link| {
+            var lock: zphy.BodyLockRead = .{};
+            zphy.BodyLockRead.lock(&lock, self.physics.getBodyLockInterface(), link.body);
+            defer zphy.BodyLockRead.unlock(&lock);
+            const body = lock.body orelse continue;
+            if (sphereVsAabb(center, r2, body.bounds_min, body.bounds_max))
+                try out.append(allocator, link.entity);
+        }
+        for (self.characters.items) |character| {
+            const p = character.pos();
+            const rr = character.radius;
+            const hh = character.half_height;
+            const min: [3]f32 = .{ p[0] - rr, p[1] - (hh + rr), p[2] - rr };
+            const max: [3]f32 = .{ p[0] + rr, p[1] + (hh + rr), p[2] + rr };
+            if (sphereVsAabb(center, r2, min, max))
+                try out.append(allocator, character.entity);
+        }
     }
 
     pub fn characterCount(self: *const World) usize {
@@ -460,6 +511,9 @@ pub const Character = struct {
     world: *World,
     entity: ecs.Entity,
     impl: *zphy.CharacterVirtual,
+    // Capsule dims kept for overlap queries (the impl shape is opaque).
+    half_height: f32,
+    radius: f32,
 
     pub fn destroy(self: *Character) void {
         self.world.removeCharacter(self);
@@ -701,6 +755,68 @@ test "character lands, walks and jumps on a floor" {
     try testing.expectEqual(@as(u32, 1), world.physics.getNumBodies());
     world.syncCharacters(&store);
     try testing.expectApproxEqAbs(landed[1], store.transform(character.entity).?.pos[1], 0.001);
+}
+
+test "overlap sphere finds bodies and characters by bounds" {
+    try init(testing.allocator);
+    defer deinit();
+
+    var store = ecs.Store.init(testing.allocator);
+    defer store.deinit();
+
+    const world = try World.create(testing.allocator, 1024);
+    defer world.destroy();
+    world.setGravity(.{ 0, -9.81, 0 });
+
+    const origin = try store.intern("test");
+    const floor = try world.spawnLinked(&store, origin, .{
+        .shape = .{ .box = .{ 15, 0.5, 15 } },
+        .pos = .{ 0, -0.5, 0 },
+        .motion = .static,
+        .restitution = 0,
+    });
+    const crate = try world.spawnLinked(&store, origin, .{
+        .shape = .{ .box = .{ 0.5, 0.5, 0.5 } },
+        .pos = .{ 3, 0.5, 0 },
+        .mass = 4,
+        .restitution = 0,
+    });
+    const character = try world.spawnCharacter(&store, origin, .{
+        .half_height = 0.5,
+        .radius = 0.3,
+        .pos = .{ -3, 0.8, 0 },
+    });
+    defer character.destroy();
+
+    var hits: std.ArrayListUnmanaged(ecs.Entity) = .empty;
+    defer hits.deinit(testing.allocator);
+
+    // Whole arena: floor, crate and character all reach the region.
+    try world.overlapSphere(.{ 0, 1.0, 0 }, 5, &hits, testing.allocator);
+    try testing.expectEqual(@as(usize, 3), hits.items.len);
+
+    // The crate only.
+    hits.clearRetainingCapacity();
+    try world.overlapSphere(.{ 3, 0.5, 0 }, 0.2, &hits, testing.allocator);
+    try testing.expectEqual(@as(usize, 1), hits.items.len);
+    try testing.expectEqual(crate.entity, hits.items[0]);
+
+    // The character only (sphere at capsule height).
+    hits.clearRetainingCapacity();
+    try world.overlapSphere(.{ -3, 0.9, 0 }, 0.4, &hits, testing.allocator);
+    try testing.expectEqual(@as(usize, 1), hits.items.len);
+    try testing.expectEqual(character.entity, hits.items[0]);
+
+    // High above: nothing (the floor slab is thin).
+    hits.clearRetainingCapacity();
+    try world.overlapSphere(.{ 0, 6.0, 0 }, 1.5, &hits, testing.allocator);
+    try testing.expectEqual(@as(usize, 0), hits.items.len);
+
+    // After the crate is removed it stops reporting.
+    world.removeBody(floor.body);
+    hits.clearRetainingCapacity();
+    try world.overlapSphere(.{ 0, 1.0, 0 }, 5, &hits, testing.allocator);
+    try testing.expectEqual(@as(usize, 2), hits.items.len);
 }
 
 test "raycast hits floor, sphere normal, misses upward" {

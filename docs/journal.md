@@ -2655,3 +2655,71 @@ Agents read this first; the latest entry is the current truth.
     CI-noise readers: zig build test sometimes prints a "failed
     command ... --listen=-" line while exiting 0 — pre-existing on
     the unchanged baseline too (verified via stash run).
+- Phase 4 step 10 (2026-12-08) — proof targets: combat + score, as
+  examples/combat (pure Janet over a thin harness main). The session's
+  brief: an example that exercises the protocol surface end to end and
+  lets the gaps surface as API work.
+  - Surface covered by one arena: scene register! (4-scene map with a
+    :depends), switch!/push!/pop! (:hud pushed over :arena; :pause on
+    top with set-delta-factor! :arena 0; :gameover via switch!),
+    fbl.game/set-update! as the wave director's hook, fbl.ent
+    (new!/data/destroy!/remove-by-origin!), fbl.input (keys + a
+    button/axis gamepad pair so both maps ship together), fbl.phys
+    (statics, crates, character player, projectiles, turret,
+    apply-impulse!, raycast twice: beam + turret line-of-sight),
+    fbl.nav (soup bake, find-path chase, random-point spawns),
+    fbl.render (gen-mesh! :plane/:cube, bake!, mesh-bounds,
+    load-gltf/gltf-nodes/anim-count/anim-frame! on robot.glb, point +
+    spot lights, light-set! per frame, stats), fbl.camera (follow with
+    lerp, first-person toggle, screen-ray aiming), fbl.draw (all ten
+    primitives incl. the rotation knob on tumbling crates) and the
+    fbl.draw/text! score HUD.
+  - API fills forced by the example (protocol.md amended in place,
+    stubs regenerated, all agent fills flagged for veto):
+    - `fbl.phys/overlap-sphere pos radius` — THE sensor/trigger fill
+      the proof-target note promised. Seam-level: jolt's vendored
+      shim exposes no CollideShape/BoxQuery, so the query is
+      sphere-vs-shape-AABB over linked bodies (BodyLockRead bounds)
+      and capsule-AABB over characters (Character keeps its
+      half-height/radius now). Runs between steps like raycast;
+      statics included on purpose, scripts filter with their own id
+      sets. Every "sensor" in the example is this one poll: hazard
+      zone, melee pulse, pickups, projectile proximity, enemy aggro.
+    - `fbl.phys/body-velocity id` — read side the body-driven mobs
+      forced: scripts refresh control velocity per frame
+      (set-velocity! writes all three axes), and without a getter the
+      falling component gets eaten every frame (knockback arcs too).
+      Symmetric with character-velocity; linearVelocityOf already
+      existed at the seam.
+    - `fbl.ent/data` materializes the bag on demand for phys-spawned
+      entities instead of panicking — "health in ent/data" needs a bag
+      on body entities, which previously had none. The destroy path
+      already unroots bags, so growth is only on read of a live
+      entity.
+  - Combat shape: hp lives in fbl.ent/data on both sides (player
+    contact ticks, enemy damage), knockback is apply-impulse! plus a
+    stun window in the mob's data (velocity writes would eat the
+    impulse arc - the lesson that produced body-velocity), score is the
+    HUD kills/wave/hp lines plus the gameover screen.
+  - Engine gate: "combat port runs the sensor/trigger proof lane" in
+    engine.zig - stub GPU hooks (gen/anim/bake), evalFile the script,
+    440 injected-key frames (E on a 25-frame beat); wave-1 mobs chase
+    via find-path, park at the player, and the pulses kill them;
+    asserts link/character/mesh-store shapes, a live overlap query,
+    player hp in ent/data range and the HUD kills text > 0.
+  - Scripts-side learnings recorded here so they don't re-derive:
+    arena-update must filter dead ids from its step lists BEFORE the
+    body-driven step loop (a pulse kill earlier in the frame leaves a
+    removed entity in the list; fbl.ent/data of a removed id throws);
+    the aim-marker/ground math indexes hazard-center as [x y z] (a
+    2-tuple spot spec cost a debugging round - tuples are the
+    transform-data shape, so spots should be authored as 3-tuples from
+    the start).
+  - Gates: zig fmt clean, zig build test 267/267, ReleaseSafe native
+    builds (FABULA_SHOT screenshots eyeballed: baked pillars one batch,
+    crates tumbling, enemies tinted by hp, robot animating, HUD lines),
+    scripts/wasm green with the new fabula-combat bundle (phys+nav,
+    NO_ASYNC, robot.glb preloaded) and scripts/web-guard amended for
+    it (NO_ASYNC list; carries jolt+zrecast so NOT script-only).
+    Known pre-existing noise: the "failed command ... --listen=-" test
+    line on a zero exit stays.

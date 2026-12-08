@@ -420,4 +420,24 @@ pub fn build(b: *std.Build) void {
     const nav_physics_run = b.addRunArtifact(nav_physics_exe);
     const run_nav_physics_step = b.step("run-nav-physics", "Run the native nav+physics pushables demo (Janet port)");
     run_nav_physics_step.dependOn(&nav_physics_run.step);
+
+    // combat: the protocol proof target (combat + score) as a pure
+    // Janet script over the shared harness — sensors/triggers via
+    // fbl.phys/overlap-sphere, health in ent/data, impulse knockback,
+    // score HUD.
+    const combat_mod = b.createModule(.{
+        .root_source_file = b.path("examples/combat/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "host", .module = host_mod }},
+    });
+    const combat_exe = b.addExecutable(.{
+        .name = "fabula-combat",
+        .root_module = combat_mod,
+    });
+    b.installArtifact(combat_exe);
+
+    const combat_run = b.addRunArtifact(combat_exe);
+    const run_combat_step = b.step("run-combat", "Run the native combat + score proof demo (Janet port)");
+    run_combat_step.dependOn(&combat_run.step);
 }

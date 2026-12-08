@@ -16,7 +16,7 @@
 set -e
 cd "$(dirname "$0")/.."
 
-NO_ASYNC="physics-shapes nav-agents nav-physics shadow-boxes shadowmap batch-view"
+NO_ASYNC="physics-shapes nav-agents nav-physics shadow-boxes shadowmap batch-view combat"
 SCRIPT_ONLY="hello-main input-demo gltf-view shadow-boxes shadowmap batch-view"
 BUDGET=$((20 * 1024 * 1024))
 

@@ -28,6 +28,12 @@ Remove a body (and its entity). The id came from fbl.phys/body-add!."
   "(fbl.phys/body-rot id) -> [x y z w]"
   nil)
 
+(def body-velocity
+  "(fbl.phys/body-velocity id) -> [x y z]
+
+Current linear velocity (read side); set-velocity!/apply-impulse! write."
+  nil)
+
 (def character-new!
   "(fbl.phys/character-new! props)
 
@@ -50,6 +56,12 @@ Remove a character (and its entity)."
 
 (def character-velocity
   "(fbl.phys/character-velocity id) -> [x y z]"
+  nil)
+
+(def overlap-sphere
+  "(fbl.phys/overlap-sphere pos radius)
+
+Entity ids of bodies and characters whose bounds intersect the sphere at pos (bounds-accurate: shape AABBs, never exact hulls; includes statics \xE2\x80\x94 filter against your own id sets). Runs between steps like raycast. Sensor/trigger zones are script polls at a position + radius; every other contact question stays collision semantics (bodies solve it)."
   nil)
 
 (def raycast
