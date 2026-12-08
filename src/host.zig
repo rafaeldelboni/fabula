@@ -55,11 +55,15 @@ pub const Opts = struct {
     // the left button to an action (physics-shapes fires on click) pass
     // the right button (code 1) for the old right-drag-orbit UX.
     orbit_button: c_int = 0,
-    // Hide the OS pointer and lock it to the window (raylib disables +
-    // virtualizes it): mouse positions keep feeding from relative deltas
-    // even where the real cursor would leave the window (Linux). Aim
-    // games want this; orbit-drag demos keep the visible cursor.
-    cursor_locked: bool = false,
+    // NOTE: pointer locking was tried and rolled back (raylib
+    // DisableCursor + delta integration); the lock's delta/warp
+    // behavior is platform-dependent (X11 vs Wayland grabs) and kept
+    // freezing the aim in practice. Revisit behind a designed protocol
+    // surface, not harness machinery.
+    // Dropped from combat again: the lock's delta/warp behavior is
+    // platform-dependent (X11 vs Wayland grabs) and kept freezing the
+    // aim in practice; the harness owns no pointer machinery while
+    // that is not designed properly (see journal).
 };
 
 // FABULA_MAXFPS=<n> overrides the 60 fps cap; 0 uncaps (raylib target 0).
@@ -102,13 +106,6 @@ fn replPort() u16 {
 fn envFlag(name: [*:0]const u8) bool {
     const v = getenv(name) orelse return false;
     return std.mem.eql(u8, std.mem.span(v), "1");
-}
-
-// FABULA_MOUSEDBG=1: log the pointer feed (throttled) — raw position,
-// on-screen flag, delta and the harness-owned virtual pointer. This is
-// the data a "clicks work, deltas die" report needs.
-fn mouseDebugEnabled() bool {
-    return envFlag("FABULA_MOUSEDBG");
 }
 
 fn toV3(v: eng.camera.Vec3) rl.Vector3 {
@@ -533,9 +530,6 @@ pub const Harness = struct {
     held_keys: [384]u32 = undefined,
     held_buttons: [8]u32 = undefined,
     axes: [16]f32 = .{0} ** 16,
-
-    // Cursor-lock virtual pointer (owned by the feed; spawns at center)
-    lock_pointer: ?[2]f32 = null,
 };
 
 // On web the rAF callback runs with the harness on the heap forever.
@@ -594,66 +588,14 @@ fn frameOnce(h: *Harness) void {
         const d = rl.GetMouseDelta();
         // Raw motion (the locked cursor) has no OS acceleration, so the
         // same pixels spin the orbit much faster — damp it there.
-        const orbit_scale: f32 = if (opts.cursor_locked) 0.45 else 1.0;
-        e.cam.rotatePointer(d.x * orbit_scale, d.y * orbit_scale);
+        e.cam.rotatePointer(d.x, d.y);
     }
     e.cam.zoomPointer(rl.GetMouseWheelMove());
 
     // Device feed for the camera surface: pointer pixel position and
-    // viewport back the screen-ray picking cfun. Under the cursor lock
-    // the pointer is harness-owned: the GLFW-disabled pointer reports
-    // raw, unbounded desktop coordinates (raylib never clamps them),
-    // so the feed integrates frame deltas into a virtual pointer
-    // clamped to the window and re-centers the hidden physical pointer
-    // (it never wanders half a window from the center, so deltas keep
-    // flowing even where a platform's grab lapses). Raylib's raw
-    // position never feeds the aim; the aim accumulator is separate.
-    const mouse_debug = mouseDebugEnabled();
-    if (opts.cursor_locked) {
-        if (h.lock_pointer) |owned| {
-            const aim_delta = rl.GetMouseDelta();
-            var pointer: [2]f32 = .{ owned[0], owned[1] };
-            if (rl.IsWindowFocused()) {
-                pointer[0] = std.math.clamp(
-                    owned[0] + aim_delta.x,
-                    2,
-                    @as(f32, @floatFromInt(rl.GetScreenWidth() - 2)),
-                );
-                pointer[1] = std.math.clamp(
-                    owned[1] + aim_delta.y,
-                    2,
-                    @as(f32, @floatFromInt(rl.GetScreenHeight() - 2)),
-                );
-            }
-            h.lock_pointer = pointer;
-            e.cam.pointer = .{ pointer[0], pointer[1] };
-            // Keep the hidden pointer at the window center after
-            // reading the deltas.
-            rl.SetMousePosition(
-                @divTrunc(rl.GetScreenWidth(), 2),
-                @divTrunc(rl.GetScreenHeight(), 2),
-            );
-            if (mouse_debug and (h.frames % 90) == 0) {
-                const raw = rl.GetMousePosition();
-                eng.jz.printZ(
-                    "mouse: onscreen={} raw=({d:.0},{d:.0}) delta=({d:.0},{d:.0}) virtual=({d:.0},{d:.0})",
-                    .{ rl.IsCursorOnScreen(), raw.x, raw.y, aim_delta.x, aim_delta.y, pointer[0], pointer[1] },
-                );
-            }
-        } else {
-            // Spawn at center and skip this frame's delta: the
-            // disable+center at boot leaves one huge delta in the pipe.
-            const center = [2]f32{
-                @as(f32, @floatFromInt(rl.GetScreenWidth())) / 2.0,
-                @as(f32, @floatFromInt(rl.GetScreenHeight())) / 2.0,
-            };
-            h.lock_pointer = center;
-            e.cam.pointer = .{ center[0], center[1] };
-        }
-    } else {
-        const raw = rl.GetMousePosition();
-        e.cam.pointer = .{ raw.x, raw.y };
-    }
+    // viewport back the screen-ray picking cfun.
+    const mouse = rl.GetMousePosition();
+    e.cam.pointer = .{ mouse.x, mouse.y };
     e.cam.viewport = .{
         @floatFromInt(rl.GetScreenWidth()),
         @floatFromInt(rl.GetScreenHeight()),
@@ -897,7 +839,6 @@ pub fn run(opts: Opts) !void {
     // Window first: load-gltf runs from scripts and needs a live GL
     // context behind the loader hook.
     rl.InitWindow(opts.width, opts.height, opts.title.ptr);
-    if (opts.cursor_locked) rl.DisableCursor();
     rl.SetTargetFPS(targetFps());
 
     const lit = lit_shader.load();
@@ -959,11 +900,6 @@ pub fn run(opts: Opts) !void {
             }
         }
     }
-
-    // Release the pointer lock/shadowed cursor before teardown: a game
-    // closed while cursor-locked must leave the desktop cursor visible
-    // and re-centered, not hide it for the next window.
-    if (opts.cursor_locked) rl.EnableCursor();
 
     // Free the models while the window/GL context is still alive; the
     // engine shutdown's release path then finds an empty store. Done

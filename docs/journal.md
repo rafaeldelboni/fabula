@@ -2826,3 +2826,20 @@ Agents read this first; the latest entry is the current truth.
   - Gates: zig build test, scripts/check native+wasm+web-guard,
     FABULA_SHOT eyeballed (punch mid-swing + hurt flash at frame
     110).
+- Same-day follow-up 6 (the mouse round, REVERTED to unlock): the
+  pointer-lock attempts (DisableCursor + integrate raw deltas, then
+  warp variants with a window clamp) kept degrading in practice —
+  reproduced locally with an XTest driver (tmp mover + FABULA_MOUSEDBG
+  logs): deltas flowed while the pointer moved inside the window, but
+  the aim stuck once the hidden pointer sat outside / on the warp
+  edge, matching the user's "clicks work, position frozen" and "stuck
+  all the time". The lock's delta/warp behavior is platform-dependent
+  (X11 grabs vs Wayland relative-pointer — this machine has no wayland
+  env proof and the warp semantics differ per backend). Rolled back:
+  combat aims with the plain visible cursor (window-edge freeze is the
+  accepted windowed-game behavior until a proper design), the harness
+  has no pointer machinery, and any future lock belongs behind a
+  designed protocol surface. printZ now flushes per line (debug logs
+  were invisible until exit in redirected runs — cost a debug round).
+  A XTest-driven repro tool pattern (tmp C mover + MOUSEDGB logs) is
+  worth keeping for the next attempt.

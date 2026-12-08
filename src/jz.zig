@@ -9,6 +9,7 @@ pub const j = @import("janet_h.zig");
 
 extern var stdout: ?*anyopaque;
 extern fn fputs(s: [*:0]const u8, stream: ?*anyopaque) c_int;
+extern fn fflush(stream: ?*anyopaque) c_int;
 
 // Host stdout with janet-side newline formatting (console.log on web).
 // Oversized lines drop with a marker instead of failing the game.
@@ -19,6 +20,9 @@ pub fn printZ(comptime fmt: []const u8, args: anytype) void {
         return;
     };
     _ = fputs(line.ptr, stdout);
+    // Debug-channel prints flush per line: redirected runs then show
+    // them live instead of at exit.
+    _ = fflush(stdout);
 }
 
 fn extractArg(comptime T: type, v: j.Janet, comptime name: []const u8, comptime idx: usize) T {

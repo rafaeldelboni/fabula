@@ -11,9 +11,6 @@ pub fn main() void {
         .camera_dist = 40,
         // Left-click fires the beam; right-hold orbits the camera.
         .orbit_button = 1,
-        // The pointer aims: keep it in the window (Linux lets the real
-        // cursor escape and the window stops feeding positions).
-        .cursor_locked = true,
     }) catch
         @panic("combat: run failed");
 }
