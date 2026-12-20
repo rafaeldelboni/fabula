@@ -3535,3 +3535,9 @@ Agents read this first; the latest entry is the current truth.
   `scripts/check` (fmt, engine tests, ReleaseSafe native, all 20 wasm
   example bundles, web-guard), native physics-hooks and Robot Arena
   screenshots, and `scripts/example-index check`.
+- 2026-12-20 — Dropped ASYNCIFY from hello-main, input-demo, and
+  gltf-view. All three run through host.run's rAF web loop, so the
+  instrument only added ~3.37 MB per bundle. Verified each rebuilt
+  bundle boots in headless Chromium (hello print, input-demo scene,
+  gltf-view render); only triangle keeps ASYNCIFY for its synchronous
+  raylib loop.
