@@ -397,14 +397,23 @@ Set `:shape` to one of these maps.
 - `{:kind :box :size [hx hy hz]}`
 - `{:kind :sphere :size [r]}`
 - `{:kind :capsule :size [half-height r]}`
+- `{:kind :tapered-capsule :size [half-height top-radius bottom-radius]}`
 - `{:kind :cylinder :size [half-height r]}`
+- `{:kind :hull :points [[x y z] ...]}` — 4 to 256 points, convex hull
 - `{:kind :mesh :mesh source}` requires `:motion :static`. Pass a
   loaded mesh handle or a glTF geometry reference. The source includes
   glTF node transforms. Body `:pos` and `:rot` apply on top.
 
 Other props include `:pos`, `:rot [x y z w]`, `:mass`, `:friction`,
-`:restitution`, and `:angular-damping`. Set `:motion` to `:dynamic`
-(the default), `:static`, or `:kinematic`.
+`:restitution`, `:angular-damping`, `:sensor` (boolean, default
+`false`), `:layer` (0 to 7, default 0), and `:mask` (an 8-bit layer mask
+or a sequence of layer numbers, default all layers). Set `:motion` to
+`:dynamic` (the default), `:static`, or `:kinematic`.
+
+A body collides with another body only when both masks include the
+other's layer. Static bodies never collide with each other. Sensor
+bodies detect overlaps but do not block bodies or characters. Sensors
+report their contacts through `fbl.phys/contact-events`.
 
 ### `(fbl.phys/body-remove! id)`
 
@@ -418,6 +427,17 @@ Read a body's position or rotation.
 
 Set a body's position or velocity.
 
+### `(fbl.phys/set-rot! id [x y z w])`
+
+Set a body's rotation quaternion. The quaternion is normalized and the
+body is activated.
+
+### `(fbl.phys/set-layer! id layer mask?)`
+
+Change a body's collision layer (0 to 7) and optional mask. Omit
+`mask` to keep the current mask. A mask of `[0]` or `0` disables body
+collisions for that body while queries can still see it.
+
 ### `(fbl.phys/apply-impulse! id [x y z])`
 
 Apply an impulse to a body.
@@ -426,16 +446,72 @@ Apply an impulse to a body.
 
 Set the physics world's gravity vector.
 
-### `(fbl.phys/raycast from to)`
+### `(fbl.phys/raycast from to opts?)`
 
 Query the physics world between steps. Returns a hit table with
-`:body`, `:pos`, `:normal`, and `:dist`, or `nil`.
+`:body`, `:pos`, `:normal`, and `:dist`, or `nil`. Optional `opts`
+map:
+
+- `:mask` — 8-bit layer mask or sequence of layers the ray can hit.
+- `:ignore` — entity id of one body to skip.
+- `:sensors` — boolean, default `true`. Pass `false` to skip sensor
+  bodies.
+
+### `(fbl.phys/shape-cast props)`
+
+Sweep a convex shape from `:from` to `:to` without rotating. Returns a
+hit table with `:body`, `:pos`, `:normal`, `:dist`, and `:fraction`, or
+`nil`. The shape uses the same map forms as `body-add!` except `:mesh`.
+`:pos` is the contact point on the hit body and `:normal` points out of
+it. Optional props are `:rot [x y z w]`, `:mask`, `:ignore`, and
+`:sensors`, matching `raycast`.
+
+### `(fbl.phys/contact-events)`
+
+Drain contact events since the last call and return an array of maps:
+
+- `:type` — `:added` when two bodies begin touching, `:removed` when
+  they separate.
+- `:a` / `:b` — entity ids of the two bodies, or `nil` when unlinked.
+- `:sensor` — true when at least one body is a sensor.
+- `:pos` / `:normal` — contact point and normal. Removed events keep
+  the last contact pose when known, otherwise `nil`.
+
+Persistent contacts are not queued.
+
+### `(fbl.phys/joint-add! props)` → id
+
+Add a joint between body `:a` and optional body `:b`. Without `:b`
+the joint attaches body `:a` to the world. `:kind` is `:fixed`,
+`:point`, `:hinge`, `:slider`, `:distance`, or `:cone`. Destroying
+either body removes its joints.
+
+- `:space` — `:world` (default) or `:local`.
+- `:point [x y z]` or `:point-a` / `:point-b` — attachment point. In
+  world space it defaults to body `:a`'s position; in local space it
+  defaults to the body origin.
+- `:auto-detect` — boolean. Fixed joints default to `true`; slider
+  joints default to `true` when no point is passed.
+- Hinge and slider: `:axis [x y z]`, `:normal [x y z]` (a
+  perpendicular is picked when omitted), `:limits [min max]`, and
+  `:friction` (maximum friction torque or force).
+- Hinge limits use radians and must stay within `[-pi, 0]` and
+  `[0, pi]`; slider limits use meters.
+- Distance: `:min` / `:max` distances (negative keeps the automatic
+  current distance).
+- Cone: `:axis [x y z]` twist axis and `:half-angle` radians.
+
+### `(fbl.phys/joint-remove! id)` → bool
+
+Remove a joint. Returns true when it existed.
 
 ### `(fbl.phys/character-new! props)` → id
 
 Create a Jolt `CharacterVirtual` controller. Props include `:origin`,
-`:pos`, `:half-height`, `:radius`, `:max-slope-deg`, `:mass`, and
-`:max-strength`. The engine steps the controller.
+`:pos`, `:half-height`, `:radius`, `:max-slope-deg`, `:mass`,
+`:max-strength`, `:layer`, and `:mask`. The engine steps the
+controller. Characters respect collision masks and pass through sensor
+bodies.
 
 ### `(fbl.phys/character-set-velocity! id [x y z])`
 

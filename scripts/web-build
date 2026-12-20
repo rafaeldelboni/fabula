@@ -181,6 +181,7 @@ ZEOPT
 JOLT_SRC=(
     JoltC/JoltPhysicsC.cpp
     JoltC/JoltPhysicsC_Extensions.cpp
+    JoltC/FabulaPhysicsC.cpp
     AABBTree/AABBTreeBuilder.cpp
     Core/Color.cpp
     Core/Factory.cpp

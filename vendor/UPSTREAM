@@ -1,23 +1,58 @@
-# Upstream pins for vendored engine libraries.
+# Upstream pins and local drift for vendored engine libraries.
+
+Each vendor is a pinned upstream copy plus the local patches listed
+below. Re-vendoring a library means re-applying its drift list; when a
+library accumulates enough drift to justify its own fork repo, this file
+is the starting point for that repository's patch queue.
 
 vendor/janet/    janet 1.43.1 amalgamation; see SHA256SUMS
+                 Local drift: none.
 
 vendor/raylib/   raysan5/raylib 6.2 (tag, 2026-10-15)
-                 src/ only (plus LICENSE, README, CHANGELOG). No patches.
+                 src/ only (plus LICENSE, README, CHANGELOG).
+                 Local drift: none.
 vendor/x11-compat/  Xcursor.h from libXcursor 1.2.3 (X.Org dist tarball),
                     tarball sha256 in Xcursor-1.2.3.sha256. GLFW compiles
                     against it when system dev headers are absent; GLFW
                     dlopen()s libXcursor at runtime and works without it.
+                    Local drift: none.
 vendor/x11-headers/ https://pkg.hexops.org/pkg/hexops/x11-headers/ea933d71f13816b25bf8533e44e105aed8fe4ba7.tar.gz
                     (XInput2.h, shape.h, Xresource.h the host lacks; pin
                     hash in UPSTREAM)
+                    Local drift: none.
 
 vendor/zjolt/    zig-gamedev/zphysics @ 1414dba86b281f89d72f81a5936ab5d03c15b2b9
                  (2026-10-24; Jolt 5.3.1 via JoltPhysicsC v0.0.6)
-                 Local patches for Zig 0.16.0-dev.3142 (mach nominated Zig):
-                 - std.Thread.Mutex -> local blocking spinlock in zphysics.zig
-                 - testing.refAllDeclsRecursive -> testing.refAllDecls
+                 Local drift:
+                 - build.zig: Zig 0.17.1 APIs (std.meta.fields ->
+                   @typeInfo struct arrays, .Debug -> .debug); translate-c
+                   module for JoltPhysicsC.h wired as the jolt_c import
+                   (replaces @cImport) with translate-c-include/stdlib.h;
+                   FabulaPhysicsC.cpp added to the joltc source list.
+                 - src/zphysics.zig: Zig 0.17.1 APIs (@FieldType,
+                   builtin.target.abi, struct-of-arrays vtable iteration,
+                   callconv attrs, defaultValue; testing.refAllDeclsRecursive
+                   -> testing.refAllDecls); local blocking spinlock replacing
+                   std.Thread.Mutex; CharacterSettings and
+                   CharacterVirtualSettings mirror the C++ layout by inlining
+                   CharacterBaseSettings fields (per-ABI offsets for wasm32
+                   Itanium tail padding); character settings offsets pinned by
+                   comptime asserts; re-exports fabula_ext.
+                 - libs/JoltC/JoltPhysicsC.{cpp,h} and JoltPhysicsC_Tests.c:
+                   fixed JPC_IDToShapeMap_Destroy / JPC_IDToMaterialMap_Destroy
+                   parameter types.
+                 - libs/JoltC/JoltPhysicsC_Extensions.cpp: per-ABI
+                   CharacterSettings / CharacterVirtualSettings offset
+                   static asserts (wasm32 tail padding, native mirrors).
+                 - libs/JoltC/FabulaPhysicsC.{cpp,h} and
+                   src/fabula_ext.zig: Fabula extension for filtered ray and
+                   shape casts plus fixed/point/hinge/slider/distance/cone
+                   constraint creation.
 
 vendor/zrecast/  pedronaugusto/zrecast @ d748632d5a30ec62631f2feed2eb11b0b289a065
                  (v0.1.1, 2026-09-04; vendored recastnavigation at 1.4.0)
-                 No patches.
+                 Local drift: Zig 0.17.1 reflection and @splat syntax updates
+                 in build.zig and the Zig wrapper/tests (src/error.zig,
+                 src/integration_test.zig, src/navmesh.zig, src/tilecache.zig,
+                 src/zrecast.zig). libs/recastnavigation is verbatim; see
+                 vendor/zrecast/UPSTREAM.md for its upstream record.

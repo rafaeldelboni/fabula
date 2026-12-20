@@ -11,7 +11,7 @@ Add an impulse (N*s) to a body; activates it first."
 (def body-add!
   "(fbl.phys/body-add! props)
 
-Spawn a rigid body and return its entity id. Requires :origin and :shape. Primitive shapes use :kind and :size. Static triangle meshes use {:kind :mesh :mesh source}, with a mesh handle or geometry reference as source. Other props are :pos, :rot, :motion (:dynamic default | :static | :kinematic), :mass, :friction, :restitution and :angular-damping. Destroying the entity removes its body."
+Spawn a rigid body and return its entity id. Requires :origin and :shape. Shapes: {:kind :box :size [hx hy hz]}, {:kind :sphere :size [r]}, {:kind :capsule :size [half-height r]}, {:kind :tapered-capsule :size [half-height top-radius bottom-radius]}, {:kind :cylinder :size [half-height r]}, {:kind :hull :points [[x y z] ...]}, or {:kind :mesh :mesh source} (static only). Other props: :pos, :rot, :motion (:dynamic default | :static | :kinematic), :mass, :friction, :restitution, :angular-damping, :sensor (default false), :layer (0..7, default 0) and :mask (8-bit mask or list of layers, default all). Destroying the entity removes its body."
   nil)
 
 (def body-pos
@@ -31,7 +31,7 @@ Remove a body (and its entity). The id came from fbl.phys/body-add!."
 (def character-new!
   "(fbl.phys/character-new! props)
 
-Spawn a character controller (CharacterVirtual) -> entity id. Props: :origin (required), :pos [x y z] (capsule center), :half-height, :radius, :max-slope-deg, :mass, :max-strength. The engine steps characters; scripts only set velocities."
+Spawn a character controller (CharacterVirtual) -> entity id. Props: :origin (required), :pos [x y z] (capsule center), :half-height, :radius, :max-slope-deg, :mass, :max-strength, :layer (0..7) and :mask (8-bit mask or layer list). The engine steps characters; scripts only set velocities."
   nil)
 
 (def character-on-ground?
@@ -52,10 +52,28 @@ Remove a character (and its entity)."
   "(fbl.phys/character-velocity id) -> [x y z]"
   nil)
 
-(def raycast
-  "(fbl.phys/raycast from to)
+(def contact-events
+  "(fbl.phys/contact-events)
 
-First hit along from -> to -> {:body :pos :normal :dist} or nil. Runs against the current world state, safe between steps."
+Drain contact events since the last call -> array of {:type (:added | :removed) :a entity :b entity :sensor bool :pos [x y z] :normal [x y z]}. Sensor contacts report :sensor true. Removed events carry the last contact pose when known."
+  nil)
+
+(def joint-add!
+  "(fbl.phys/joint-add! props) -> joint id
+
+Add a joint between body :a and optional body :b (missing or nil attaches to the world). :kind is :fixed, :point, :hinge, :slider, :distance or :cone. Common props: :space (:world default | :local), :point [x y z] (or :point-a / :point-b), :auto-detect bool. Hinge/slider/cone use :axis; hinge/slider use :normal and :limits [min max] (radians for hinge, meters for slider); :friction sets max friction torque/force. Distance uses :min / :max distances; cone uses :half-angle radians."
+  nil)
+
+(def joint-remove!
+  "(fbl.phys/joint-remove! id) -> bool
+
+Remove a joint. Returns true when it existed. Removing either body also removes its joints."
+  nil)
+
+(def raycast
+  "(fbl.phys/raycast from to opts?)
+
+First hit along from -> to -> {:body :pos :normal :dist} or nil. Optional opts map: :mask (8-bit layer mask or list of layers), :ignore (entity id to skip) and :sensors (default true; false skips sensor bodies). Runs against the current world state, safe between steps."
   nil)
 
 (def set-gravity!
@@ -64,13 +82,31 @@ First hit along from -> to -> {:body :pos :normal :dist} or nil. Runs against th
 World gravity defaults to [0 -9.81 0]."
   nil)
 
+(def set-layer!
+  "(fbl.phys/set-layer! id layer mask?)
+
+Change a body collision layer (0..7) and optional mask. Omit mask to keep the current mask."
+  nil)
+
 (def set-pos!
   "(fbl.phys/set-pos! id [x y z])
 
 Teleport a body (activates it)."
   nil)
 
+(def set-rot!
+  "(fbl.phys/set-rot! id [x y z w])
+
+Set a body rotation quaternion (normalized; activates the body)."
+  nil)
+
 (def set-velocity!
   "(fbl.phys/set-velocity! id [x y z])"
+  nil)
+
+(def shape-cast
+  "(fbl.phys/shape-cast props)
+
+Sweep a convex shape from :from to :to without rotation change -> {:body :pos :normal :dist :fraction} or nil. Props: :shape (same forms as body-add!, except :mesh), :from, :to, optional :rot, :mask, :ignore and :sensors. The returned :pos is the contact point on the hit body and :normal points out of it."
   nil)
 

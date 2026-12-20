@@ -720,6 +720,19 @@ test "physics-shapes port runs over fbl.phys" {
     try std.testing.expect(engine.draw.items.items[0].kind == .grid);
 }
 
+test "physics-hooks example exercises contacts, layers, joints and queries" {
+    const engine = try Engine.boot(.{ .repl = false });
+    defer engine.shutdown();
+    _ = try engine.evalFile("examples/physics-hooks/scripts/main.janet");
+    var i: usize = 0;
+    while (i < 90) : (i += 1) try engine.runFrame(1.0 / 60.0);
+    try std.testing.expect(engine.phys.?.world.linkCount() >= 10);
+    try std.testing.expectEqual(@as(usize, 2), engine.phys.?.world.jointCount());
+    try std.testing.expect(engine.draw.items.items.len > 40);
+    const enters = try engine.eval("(get state :enters)");
+    try std.testing.expect(c.janet_unwrap_number(enters) >= 1);
+}
+
 test "nav-agents port runs over fbl.nav" {
     const engine = try Engine.boot(.{});
     defer engine.shutdown();
@@ -1619,6 +1632,22 @@ test "robot-arena enemies blink on damage through the entity material override" 
     }
     try std.testing.expect(engine.ent.materialOf(body_id) == null);
     try std.testing.expect(engine.ent.materialOf(head_id) == null);
+
+    // The shock pad is a sensor; an enemy standing on it loses health.
+    const score_before = c.janet_unwrap_number(try engine.eval("(get round-state :score)"));
+    _ = try engine.eval(
+        \\(let [e (first (round-state :enemies))]
+        \\  (put (fbl.ent/data e) :health 1)
+        \\  (put (fbl.ent/data e) :stun 0)
+        \\  (fbl.phys/set-pos! e [8 0.74 8]))
+    );
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    try std.testing.expect(try engine.evalBoolean("(= 0 (get (fbl.ent/data (first (round-state :enemies))) :health))"));
+    const score_after = c.janet_unwrap_number(try engine.eval("(get round-state :score)"));
+    try std.testing.expect(score_after > score_before);
 }
 
 test "time-demo script coordinates time scale across physics, nav, and input" {

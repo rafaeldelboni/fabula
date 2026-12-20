@@ -12,7 +12,7 @@
 
 (def round-state @{})
 (def tuning @{:walk-speed 4.2 :agent-speed 2.6 :punch-reach 2.15 :knockback 26})
-(var arena-light nil)
+(var arena-rig nil)
 (var debug-active false)
 (var settings-active false)
 
@@ -27,11 +27,11 @@
    :button->action {fbl.keys/mouse-left :punch}})
 (fbl.scene/register!
   {:arena {:create (fn []
-                     (set arena-light (arena/create! enemy/radius))
+                     (set arena-rig (arena/create! enemy/radius))
                      (fx/create!))
            :destroy (fn []
                       (fx/destroy!)
-                      (arena/destroy! arena-light))}
+                      (arena/destroy! arena-rig))}
    :round {:depends [:arena]
            :create (fn [] (round/create! round-state))
            :update (fn [frame] (round/update! round-state (frame :delta) tuning))

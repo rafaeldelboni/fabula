@@ -7,35 +7,43 @@ const ecs = @import("ecs.zig");
 // to keep the wasm target free of pthreads; Jolt's no-thread path
 // executes jobs via barrier Wait().
 //
-// Layer model: two object layers (non-moving / moving) mapped to two
-// broad-phase layers. Non-moving collides with moving only; moving
-// collides with everything. Mirrors Jolt's own Hello World layers.
+// Layer model: 8 gameplay collision layers with per-body masks; the
+// motion class (non-moving vs moving) rides the low object-layer bit.
+// Non-moving collides with moving only, matching the original
+// Hello World two-layer setup for bodies on layer 0 with a full mask.
 //
 // Entity<->body sync: bodies created through spawnLinked carry an ECS
 // entity; sync() writes body transforms back into the store every step
 // or frame. The renderer reads the store, never the physics system.
 
-pub const object_layers = struct {
-    pub const non_moving: zphy.ObjectLayer = 0;
-    pub const moving: zphy.ObjectLayer = 1;
-    pub const len: u32 = 2;
-};
+// Collision layers: 8 gameplay layers (0..7) with a per-body 8-bit
+// mask of layers it collides with. Jolt's object layer packs the mask
+// in the high byte, the layer id in bits 1..3 and the moving flag in
+// bit 0; the broad phase layer mirrors the low byte (16 layers) so
+// static-static pairs stay filtered without losing mask precision.
+pub const collision_layer_count = 8;
+pub const collision_layer_mask_all: u8 = 0xFF;
+pub const broad_phase_layers_len = collision_layer_count * 2;
 
-pub const broad_phase_layers = struct {
-    pub const non_moving: zphy.BroadPhaseLayer = 0;
-    pub const moving: zphy.BroadPhaseLayer = 1;
-    const len = broad_phase_layers_len;
-};
+pub fn layerOf(layer: zphy.ObjectLayer) u8 {
+    return @intCast((layer >> 1) & 0x7);
+}
 
-const broad_phase_layers_len = 2;
+pub fn maskOf(layer: zphy.ObjectLayer) u8 {
+    return @intCast((layer >> 8) & 0xFF);
+}
 
-/// Must outlive the PhysicsSystem it was registered with.
+fn movingOf(layer: zphy.ObjectLayer) bool {
+    return (layer & 1) != 0;
+}
+
+fn encodeObjectLayer(layer: u8, mask: u8, motion: Motion) zphy.ObjectLayer {
+    const moving: u16 = if (motion == .static) 0 else 1;
+    return @intCast((@as(u16, mask) << 8) | (@as(u16, layer & 0x7) << 1) | moving);
+}
+
 pub const BroadphaseLayerInterface = extern struct {
     interface: zphy.BroadPhaseLayerInterface = .init(@This()),
-    object_to_broad_phase: [broad_phase_layers_len]zphy.BroadPhaseLayer = .{
-        broad_phase_layers.non_moving,
-        broad_phase_layers.moving,
-    },
 
     pub fn getNumBroadPhaseLayers(interface: *const zphy.BroadPhaseLayerInterface) callconv(.c) u32 {
         _ = interface;
@@ -46,8 +54,8 @@ pub const BroadphaseLayerInterface = extern struct {
         interface: *const zphy.BroadPhaseLayerInterface,
         layer: zphy.ObjectLayer,
     ) callconv(.c) zphy.BroadPhaseLayer {
-        const self: *const BroadphaseLayerInterface = @alignCast(@fieldParentPtr("interface", interface));
-        return self.object_to_broad_phase[@intCast(layer)];
+        _ = interface;
+        return @intCast(layer & 0xFF);
     }
 };
 
@@ -59,11 +67,10 @@ pub const ObjectVsBroadphaseFilter = extern struct {
         layer1: zphy.ObjectLayer,
         layer2: zphy.BroadPhaseLayer,
     ) callconv(.c) bool {
-        return switch (layer1) {
-            object_layers.non_moving => layer2 == broad_phase_layers.moving,
-            object_layers.moving => true,
-            else => false,
-        };
+        const mask = maskOf(layer1);
+        const other_layer = @as(u8, @intCast((layer2 >> 1) & 0x7));
+        if (!movingOf(layer1) and (layer2 & 1) == 0) return false;
+        return ((mask >> @as(u3, @intCast(other_layer))) & 1) != 0;
     }
 };
 
@@ -72,14 +79,15 @@ pub const ObjectLayerPairFilter = extern struct {
 
     pub fn shouldCollide(
         _: *const zphy.ObjectLayerPairFilter,
-        object1: zphy.ObjectLayer,
-        object2: zphy.ObjectLayer,
+        layer1: zphy.ObjectLayer,
+        layer2: zphy.ObjectLayer,
     ) callconv(.c) bool {
-        return switch (object1) {
-            object_layers.non_moving => object2 == object_layers.moving,
-            object_layers.moving => true,
-            else => false,
-        };
+        if (!movingOf(layer1) and !movingOf(layer2)) return false;
+        const l1 = layerOf(layer1);
+        const l2 = layerOf(layer2);
+        if (((maskOf(layer1) >> @as(u3, @intCast(l2))) & 1) == 0) return false;
+        if (((maskOf(layer2) >> @as(u3, @intCast(l1))) & 1) == 0) return false;
+        return true;
     }
 };
 
@@ -100,6 +108,8 @@ pub const Shape = union(enum) {
     sphere: f32,
     cylinder: struct { half_height: f32, radius: f32 },
     capsule: struct { half_height: f32, radius: f32 },
+    tapered_capsule: struct { half_height: f32, top_radius: f32, bottom_radius: f32 },
+    convex_hull: []const f32, // flat xyz points
     mesh: struct { verts: []const f32, tris: []const u32 },
 };
 
@@ -118,14 +128,10 @@ pub const BodyDesc = struct {
     angular_damping: f32 = 0.05,
     // Rotation quaternion (x, y, z, w); upright when default.
     rot: [4]f32 = .{ 0, 0, 0, 1 },
+    layer: u8 = 0,
+    mask: u8 = collision_layer_mask_all,
+    sensor: bool = false,
 };
-
-fn objectLayerFor(motion: Motion) zphy.ObjectLayer {
-    return switch (motion) {
-        .static => object_layers.non_moving,
-        .kinematic, .dynamic => object_layers.moving,
-    };
-}
 
 fn positive(value: f32) bool {
     return std.math.isFinite(value) and value > 0;
@@ -137,6 +143,9 @@ fn makeShape(desc: Shape) !*zphy.Shape {
         .sphere => |radius| positive(radius),
         .cylinder => |d| positive(d.half_height) and positive(d.radius),
         .capsule => |d| std.math.isFinite(d.half_height) and d.half_height >= 0 and positive(d.radius),
+        .tapered_capsule => |d| std.math.isFinite(d.half_height) and d.half_height >= 0 and
+            positive(d.top_radius) and positive(d.bottom_radius),
+        .convex_hull => |points| points.len >= 12 and points.len % 3 == 0 and points.len / 3 <= 256,
         .mesh => |mesh| mesh.verts.len >= 9 and mesh.verts.len % 3 == 0 and mesh.verts.len / 3 <= std.math.maxInt(u32) and
             mesh.tris.len >= 3 and mesh.tris.len % 3 == 0 and mesh.tris.len <= std.math.maxInt(u32),
     };
@@ -146,6 +155,16 @@ fn makeShape(desc: Shape) !*zphy.Shape {
         .sphere => |r| (try zphy.SphereShapeSettings.create(r)).asShapeSettings(),
         .cylinder => |d| (try zphy.CylinderShapeSettings.create(d.half_height, d.radius)).asShapeSettings(),
         .capsule => |d| (try zphy.CapsuleShapeSettings.create(d.half_height, d.radius)).asShapeSettings(),
+        .tapered_capsule => |d| (try zphy.TaperedCapsuleShapeSettings.create(d.half_height, d.top_radius, d.bottom_radius)).asShapeSettings(),
+        .convex_hull => |points| blk: {
+            for (points) |value| if (!std.math.isFinite(value)) return error.InvalidShape;
+            const settings = zphy.ConvexHullShapeSettings.create(
+                points.ptr,
+                @intCast(points.len / 3),
+                @sizeOf([3]f32),
+            ) catch return error.InvalidShape;
+            break :blk settings.asShapeSettings();
+        },
         .mesh => |mesh| blk: {
             const vertex_count = mesh.verts.len / 3;
             for (mesh.verts) |value| if (!std.math.isFinite(value)) return error.InvalidShape;
@@ -156,7 +175,7 @@ fn makeShape(desc: Shape) !*zphy.Shape {
         },
     };
     defer settings.release();
-    return settings.createShape();
+    return settings.createShape() catch error.InvalidShape;
 }
 
 pub fn init(allocator: std.mem.Allocator) !void {
@@ -194,6 +213,168 @@ fn quatRotate(q: [4]f32, v: [3]f32) [3]f32 {
 fn quatRotateInv(q: [4]f32, v: [3]f32) [3]f32 {
     return quatRotate(.{ -q[0], -q[1], -q[2], q[3] }, v);
 }
+fn normalizeQuat(q: [4]f32) ?[4]f32 {
+    var length_sq: f64 = 0;
+    for (q) |component| {
+        if (!std.math.isFinite(component)) return null;
+        length_sq += @as(f64, component) * component;
+    }
+    if (!(length_sq > 0) or !std.math.isFinite(length_sq)) return null;
+    const inverse: f32 = @floatCast(1.0 / @sqrt(length_sq));
+    var out = q;
+    for (&out) |*component| component.* *= inverse;
+    return out;
+}
+
+pub const ContactKind = enum { added, removed };
+
+pub const ContactEvent = struct {
+    kind: ContactKind,
+    a: ?ecs.Entity,
+    b: ?ecs.Entity,
+    sensor: bool,
+    has_pose: bool,
+    pos: [3]f32,
+    normal: [3]f32,
+};
+
+const ActiveContact = struct {
+    a: zphy.BodyId,
+    b: zphy.BodyId,
+    sensor: bool,
+    pos: [3]f32,
+    normal: [3]f32,
+};
+
+const max_contact_events = 2048;
+
+const ContactCallbacks = struct {
+    pub fn onContactValidate(
+        _: *zphy.ContactListener,
+        _: *const zphy.Body,
+        _: *const zphy.Body,
+        _: *const [3]f32,
+        _: *const zphy.CollideShapeResult,
+    ) callconv(.c) zphy.ValidateResult {
+        return .accept_all_contacts;
+    }
+
+    pub fn onContactAdded(
+        self: *zphy.ContactListener,
+        body1: *const zphy.Body,
+        body2: *const zphy.Body,
+        manifold: *const zphy.ContactManifold,
+        settings: *zphy.ContactSettings,
+    ) callconv(.c) void {
+        const world: *World = @fieldParentPtr("contact_listener", self);
+        const base = manifold.base_offset;
+        var pos = [3]f32{ base[0], base[1], base[2] };
+        if (manifold.shape1_relative_contact.num_points > 0) {
+            const point = manifold.shape1_relative_contact.points[0];
+            pos[0] += point[0];
+            pos[1] += point[1];
+            pos[2] += point[2];
+        }
+        const normal = [3]f32{ manifold.normal[0], manifold.normal[1], manifold.normal[2] };
+        const a = body1.id;
+        const b = body2.id;
+        world.pushContactEvent(.{
+            .kind = .added,
+            .a = world.entityOfBody(a),
+            .b = world.entityOfBody(b),
+            .sensor = settings.is_sensor,
+            .has_pose = true,
+            .pos = pos,
+            .normal = normal,
+        });
+        world.rememberContact(a, b, settings.is_sensor, pos, normal);
+    }
+
+    pub fn onContactPersisted(
+        _: *zphy.ContactListener,
+        _: *const zphy.Body,
+        _: *const zphy.Body,
+        _: *const zphy.ContactManifold,
+        _: *zphy.ContactSettings,
+    ) callconv(.c) void {}
+
+    pub fn onContactRemoved(
+        self: *zphy.ContactListener,
+        pair: *const zphy.SubShapeIdPair,
+    ) callconv(.c) void {
+        const world: *World = @fieldParentPtr("contact_listener", self);
+        const a = pair.first.body_id;
+        const b = pair.second.body_id;
+        var sensor = false;
+        var pos = [3]f32{ 0, 0, 0 };
+        var normal = [3]f32{ 0, 1, 0 };
+        var has_pose = false;
+        for (world.active_contacts.items, 0..) |active, i| {
+            if ((active.a == a and active.b == b) or (active.a == b and active.b == a)) {
+                sensor = active.sensor;
+                pos = active.pos;
+                normal = active.normal;
+                has_pose = true;
+                _ = world.active_contacts.swapRemove(i);
+                break;
+            }
+        }
+        world.pushContactEvent(.{
+            .kind = .removed,
+            .a = world.entityOfBody(a),
+            .b = world.entityOfBody(b),
+            .sensor = sensor,
+            .has_pose = has_pose,
+            .pos = pos,
+            .normal = normal,
+        });
+    }
+};
+
+pub const QueryOpts = struct {
+    layer_mask: u8 = collision_layer_mask_all,
+    ignore: ?zphy.BodyId = null,
+    skip_sensors: bool = false,
+};
+
+pub const ShapeCastHit = struct {
+    body: zphy.BodyId,
+    pos: [3]f32,
+    normal: [3]f32,
+    fraction: f32,
+};
+
+pub const JointKind = enum { fixed, point, hinge, slider, distance, cone };
+
+pub const JointDesc = struct {
+    kind: JointKind,
+    a: zphy.BodyId,
+    b: ?zphy.BodyId = null,
+    local_space: bool = false,
+    auto_detect: bool = false,
+    point_a: [3]f32 = .{ 0, 0, 0 },
+    point_b: [3]f32 = .{ 0, 0, 0 },
+    axis_a: [3]f32 = .{ 0, 1, 0 },
+    axis_b: [3]f32 = .{ 0, 1, 0 },
+    normal_a: [3]f32 = .{ 1, 0, 0 },
+    normal_b: [3]f32 = .{ 1, 0, 0 },
+    twist_a: [3]f32 = .{ 0, 1, 0 },
+    twist_b: [3]f32 = .{ 0, 1, 0 },
+    has_limits: bool = false,
+    limit_min: f32 = 0,
+    limit_max: f32 = 0,
+    friction: f32 = 0,
+    min_distance: f32 = -1,
+    max_distance: f32 = -1,
+    half_cone_angle: f32 = 0,
+};
+
+const Joint = struct {
+    id: u32,
+    constraint: *zphy.Constraint,
+    a: zphy.BodyId,
+    b: ?zphy.BodyId,
+};
 
 pub const World = struct {
     allocator: std.mem.Allocator,
@@ -204,6 +385,11 @@ pub const World = struct {
     layer_pair: ObjectLayerPairFilter,
     links: std.ArrayListUnmanaged(Link) = .empty,
     characters: std.ArrayListUnmanaged(*Character) = .empty,
+    contact_listener: zphy.ContactListener,
+    events: std.ArrayListUnmanaged(ContactEvent) = .empty,
+    active_contacts: std.ArrayListUnmanaged(ActiveContact) = .empty,
+    joints: std.ArrayListUnmanaged(Joint) = .empty,
+    next_joint_id: u32 = 1,
 
     pub fn create(allocator: std.mem.Allocator, max_bodies: u32) !*World {
         const self = try allocator.create(World);
@@ -215,6 +401,7 @@ pub const World = struct {
             .layer_interface = .{},
             .vs_broadphase = .{},
             .layer_pair = .{},
+            .contact_listener = zphy.ContactListener.init(ContactCallbacks),
         };
         self.physics = try zphy.PhysicsSystem.create(
             @ptrCast(&self.layer_interface),
@@ -223,11 +410,17 @@ pub const World = struct {
             .{ .max_bodies = max_bodies },
         );
         self.body_iface = @constCast(self.physics.getBodyInterface());
+        self.physics.setContactListener(@ptrCast(&self.contact_listener));
         return self;
     }
 
     pub fn destroy(self: *World) void {
         const allocator = self.allocator;
+        for (self.joints.items) |joint| {
+            self.physics.removeConstraint(joint.constraint);
+            joint.constraint.release();
+        }
+        self.joints.deinit(allocator);
         for (self.characters.items) |character| {
             character.impl.destroy();
             allocator.destroy(character);
@@ -235,7 +428,34 @@ pub const World = struct {
         self.characters.deinit(allocator);
         self.physics.destroy();
         self.links.deinit(allocator);
+        self.events.deinit(allocator);
+        self.active_contacts.deinit(allocator);
         allocator.destroy(self);
+    }
+
+    fn pushContactEvent(self: *World, event: ContactEvent) void {
+        if (self.events.items.len >= max_contact_events) return;
+        self.events.append(self.allocator, event) catch {};
+    }
+
+    fn rememberContact(self: *World, a: zphy.BodyId, b: zphy.BodyId, sensor: bool, pos: [3]f32, normal: [3]f32) void {
+        for (self.active_contacts.items) |*active| {
+            if ((active.a == a and active.b == b) or (active.a == b and active.b == a)) {
+                active.sensor = sensor;
+                active.pos = pos;
+                active.normal = normal;
+                return;
+            }
+        }
+        self.active_contacts.append(self.allocator, .{ .a = a, .b = b, .sensor = sensor, .pos = pos, .normal = normal }) catch {};
+    }
+
+    pub fn takeContactEvents(self: *World) []ContactEvent {
+        return self.events.items;
+    }
+
+    pub fn clearContactEvents(self: *World) void {
+        self.events.clearRetainingCapacity();
     }
 
     pub fn setGravity(self: *World, gravity: [3]f32) void {
@@ -245,9 +465,10 @@ pub const World = struct {
     pub fn addBody(self: *World, desc: BodyDesc) !zphy.BodyId {
         if (desc.shape == .mesh and desc.motion != .static) return error.InvalidShape;
         for (desc.pos) |coordinate| if (!std.math.isFinite(coordinate)) return error.InvalidBody;
+        if (desc.layer >= collision_layer_count) return error.InvalidBody;
         var rotation_length_sq: f64 = 0;
         for (desc.rot) |component| rotation_length_sq += @as(f64, component) * component;
-        if (!std.math.isFinite(rotation_length_sq) or rotation_length_sq == 0) return error.InvalidBody;
+        if (!std.math.isFinite(rotation_length_sq) or rotation_length_sq <= 0) return error.InvalidBody;
         const rotation_length = @sqrt(rotation_length_sq);
         const shape = try makeShape(desc.shape);
         defer shape.release();
@@ -255,7 +476,8 @@ pub const World = struct {
         settings.shape = shape;
         settings.position = .{ desc.pos[0], desc.pos[1], desc.pos[2], 0 };
         settings.motion_type = desc.motion;
-        settings.object_layer = objectLayerFor(desc.motion);
+        settings.object_layer = encodeObjectLayer(desc.layer, desc.mask, desc.motion);
+        settings.is_sensor = desc.sensor;
         settings.friction = desc.friction;
         settings.restitution = desc.restitution;
         settings.angular_damping = desc.angular_damping;
@@ -273,13 +495,153 @@ pub const World = struct {
     }
 
     pub fn removeBody(self: *World, body: zphy.BodyId) void {
+        self.removeJointsForBody(body);
         self.body_iface.removeAndDestroyBody(body);
-        for (self.links.items, 0..) |link, i| {
+        var i: usize = self.active_contacts.items.len;
+        while (i > 0) {
+            i -= 1;
+            const active = self.active_contacts.items[i];
+            if (active.a == body or active.b == body) _ = self.active_contacts.swapRemove(i);
+        }
+        for (self.links.items, 0..) |link, j| {
             if (link.body == body) {
-                _ = self.links.swapRemove(i);
+                _ = self.links.swapRemove(j);
                 break;
             }
         }
+    }
+
+    pub fn removeJointsForBody(self: *World, body: zphy.BodyId) void {
+        var i: usize = self.joints.items.len;
+        while (i > 0) {
+            i -= 1;
+            const joint = self.joints.items[i];
+            if (joint.a == body or (joint.b != null and joint.b.? == body)) {
+                self.physics.removeConstraint(joint.constraint);
+                joint.constraint.release();
+                self.body_iface.activate(joint.a);
+                if (joint.b) |b| self.body_iface.activate(b);
+                _ = self.joints.swapRemove(i);
+            }
+        }
+    }
+
+    pub fn jointCount(self: *const World) usize {
+        return self.joints.items.len;
+    }
+
+    pub fn addJoint(self: *World, desc: JointDesc) !u32 {
+        for ([_][3]f32{ desc.point_a, desc.point_b, desc.axis_a, desc.axis_b, desc.normal_a, desc.normal_b, desc.twist_a, desc.twist_b }) |vector| {
+            for (vector) |value| if (!std.math.isFinite(value)) return error.InvalidJoint;
+        }
+        if (!std.math.isFinite(desc.friction) or !std.math.isFinite(desc.half_cone_angle) or
+            !std.math.isFinite(desc.limit_min) or !std.math.isFinite(desc.limit_max) or
+            !std.math.isFinite(desc.min_distance) or !std.math.isFinite(desc.max_distance))
+            return error.InvalidJoint;
+        const axis_vectors = [_][3]f32{ desc.axis_a, desc.axis_b, desc.normal_a, desc.normal_b, desc.twist_a, desc.twist_b };
+        for (axis_vectors) |vector| {
+            const len = vector[0] * vector[0] + vector[1] * vector[1] + vector[2] * vector[2];
+            if (!(len > 1e-12)) return error.InvalidJoint;
+        }
+        var lock_a: zphy.BodyLockWrite = .{};
+        zphy.BodyLockWrite.lock(&lock_a, self.physics.getBodyLockInterface(), desc.a);
+        defer zphy.BodyLockWrite.unlock(&lock_a);
+        const body_a = lock_a.body orelse return error.InvalidBody;
+        if (desc.b) |b_id| {
+            if (b_id == desc.a) return self.finishJoint(desc, body_a, body_a);
+            var lock_b: zphy.BodyLockWrite = .{};
+            zphy.BodyLockWrite.lock(&lock_b, self.physics.getBodyLockInterface(), b_id);
+            defer zphy.BodyLockWrite.unlock(&lock_b);
+            const body_b = lock_b.body orelse return error.InvalidBody;
+            return self.finishJoint(desc, body_a, body_b);
+        }
+        return self.finishJoint(desc, body_a, zphy.Body.getFixedToWorld());
+    }
+
+    fn finishJoint(self: *World, desc: JointDesc, body_a: *zphy.Body, body_b: *zphy.Body) !u32 {
+        const space: c_int = if (desc.local_space) 1 else 0;
+        const constraint: ?*zphy.Constraint = switch (desc.kind) {
+            .fixed => zphy.fabula_ext.Fabula_CreateFixedJoint(
+                body_a,
+                body_b,
+                space,
+                @intFromBool(desc.auto_detect),
+                &desc.point_a,
+                &desc.point_b,
+            ),
+            .point => zphy.fabula_ext.Fabula_CreatePointJoint(body_a, body_b, space, &desc.point_a, &desc.point_b),
+            .hinge => zphy.fabula_ext.Fabula_CreateHingeJoint(
+                body_a,
+                body_b,
+                space,
+                &desc.point_a,
+                &desc.point_b,
+                &desc.axis_a,
+                &desc.axis_b,
+                &desc.normal_a,
+                &desc.normal_b,
+                desc.limit_min,
+                desc.limit_max,
+                desc.friction,
+            ),
+            .slider => zphy.fabula_ext.Fabula_CreateSliderJoint(
+                body_a,
+                body_b,
+                space,
+                @intFromBool(desc.auto_detect),
+                &desc.point_a,
+                &desc.point_b,
+                &desc.axis_a,
+                &desc.axis_b,
+                &desc.normal_a,
+                &desc.normal_b,
+                @intFromBool(desc.has_limits),
+                desc.limit_min,
+                desc.limit_max,
+                desc.friction,
+            ),
+            .distance => zphy.fabula_ext.Fabula_CreateDistanceJoint(
+                body_a,
+                body_b,
+                space,
+                &desc.point_a,
+                &desc.point_b,
+                desc.min_distance,
+                desc.max_distance,
+            ),
+            .cone => zphy.fabula_ext.Fabula_CreateConeJoint(
+                body_a,
+                body_b,
+                space,
+                &desc.point_a,
+                &desc.point_b,
+                &desc.twist_a,
+                &desc.twist_b,
+                desc.half_cone_angle,
+            ),
+        };
+        const created = constraint orelse return error.JointCreationFailed;
+        errdefer created.release();
+        try self.joints.ensureUnusedCapacity(self.allocator, 1);
+        if (self.next_joint_id == std.math.maxInt(u32)) return error.JointCreationFailed;
+        const id = self.next_joint_id;
+        self.physics.addConstraint(created);
+        self.joints.appendAssumeCapacity(.{ .id = id, .constraint = created, .a = desc.a, .b = desc.b });
+        self.next_joint_id += 1;
+        return id;
+    }
+
+    pub fn removeJoint(self: *World, id: u32) bool {
+        for (self.joints.items, 0..) |joint, i| {
+            if (joint.id != id) continue;
+            self.physics.removeConstraint(joint.constraint);
+            joint.constraint.release();
+            self.body_iface.activate(joint.a);
+            if (joint.b) |b| self.body_iface.activate(b);
+            _ = self.joints.swapRemove(i);
+            return true;
+        }
+        return false;
     }
 
     // Spawns an entity and a rigid body linked to it. The entity holds
@@ -313,6 +675,7 @@ pub const World = struct {
         desc: CharacterDesc,
     ) !*Character {
         for (desc.pos) |coordinate| if (!std.math.isFinite(coordinate)) return error.InvalidCharacter;
+        if (desc.layer >= collision_layer_count) return error.InvalidCharacter;
         try self.characters.ensureUnusedCapacity(self.allocator, 1);
         const character = try self.allocator.create(Character);
         errdefer self.allocator.destroy(character);
@@ -337,7 +700,7 @@ pub const World = struct {
         errdefer impl.destroy();
         const entity = try store.spawn(origin);
         store.transform(entity).?.pos = desc.pos;
-        character.* = .{ .world = self, .entity = entity, .impl = impl, .previous_pos = desc.pos };
+        character.* = .{ .world = self, .entity = entity, .impl = impl, .previous_pos = desc.pos, .layer = desc.layer, .mask = desc.mask };
         self.characters.appendAssumeCapacity(character);
         return character;
     }
@@ -393,7 +756,16 @@ pub const World = struct {
     }
 
     pub fn setBodyRot(self: *World, body: zphy.BodyId, rot: [4]f32) void {
-        self.body_iface.setRotation(body, rot, .activate);
+        const normalized = normalizeQuat(rot) orelse return;
+        self.body_iface.setRotation(body, normalized, .activate);
+    }
+
+    pub fn setBodyLayer(self: *World, body: zphy.BodyId, layer: u8, mask: ?u8) void {
+        if (layer >= collision_layer_count) return;
+        const motion = self.body_iface.getMotionType(body);
+        const current = self.body_iface.getObjectLayer(body);
+        const final_mask = mask orelse maskOf(current);
+        self.body_iface.setObjectLayer(body, encodeObjectLayer(layer, final_mask, motion));
     }
 
     pub fn step(self: *World, dt: f32) !void {
@@ -439,39 +811,74 @@ pub const World = struct {
     // local position is center-of-mass-relative, rotated back by the
     // body rotation.
     pub fn raycast(self: *World, from: [3]f32, to: [3]f32) ?RaycastHit {
-        const dir = [3]f32{
-            to[0] - from[0],
-            to[1] - from[1],
-            to[2] - from[2],
-        };
-        const query = self.physics.getNarrowPhaseQuery();
-        const result = query.castRay(
-            .{
-                .origin = .{ from[0], from[1], from[2], 1 },
-                .direction = .{ dir[0], dir[1], dir[2], 0 },
-            },
-            .{},
+        return self.raycastFiltered(from, to, .{});
+    }
+
+    pub fn raycastFiltered(self: *World, from: [3]f32, to: [3]f32, opts: QueryOpts) ?RaycastHit {
+        var raw: zphy.fabula_ext.RayHit = undefined;
+        const ignore_raw: u32 = if (opts.ignore) |id| @backingInt(id) else 0xFFFFFFFF;
+        zphy.fabula_ext.Fabula_CastRay(
+            @ptrCast(self.physics.getNarrowPhaseQuery()),
+            &from,
+            &to,
+            opts.layer_mask,
+            ignore_raw,
+            @intFromBool(opts.skip_sensors),
+            &raw,
         );
-        if (!result.has_hit) return null;
-        const hit = result.hit;
-        const pos = [3]f32{
-            from[0] + dir[0] * hit.fraction,
-            from[1] + dir[1] * hit.fraction,
-            from[2] + dir[2] * hit.fraction,
-        };
+        if (raw.hit == 0) return null;
+        const body_id: zphy.BodyId = @fromBackingInt(@intCast(raw.body_index));
         var lock: zphy.BodyLockRead = .{};
-        zphy.BodyLockRead.lock(&lock, self.physics.getBodyLockInterface(), hit.body_id);
+        zphy.BodyLockRead.lock(&lock, self.physics.getBodyLockInterface(), body_id);
         defer zphy.BodyLockRead.unlock(&lock);
         var normal = [3]f32{ 0, 1, 0 };
         if (lock.body) |body| {
             const com: [3]f32 = .{ body.position[0], body.position[1], body.position[2] };
             const local = quatRotateInv(
                 body.rotation,
-                .{ pos[0] - com[0], pos[1] - com[1], pos[2] - com[2] },
+                .{ raw.pos[0] - com[0], raw.pos[1] - com[1], raw.pos[2] - com[2] },
             );
-            normal = quatRotate(body.rotation, body.shape.getSurfaceNormal(hit.sub_shape_id, local));
+            const sub_shape_id: zphy.SubShapeId = @fromBackingInt(@intCast(raw.sub_shape_id));
+            normal = quatRotate(body.rotation, body.shape.getSurfaceNormal(sub_shape_id, local));
         }
-        return .{ .body = hit.body_id, .pos = pos, .normal = normal, .fraction = hit.fraction };
+        return .{ .body = body_id, .pos = raw.pos, .normal = normal, .fraction = raw.fraction };
+    }
+
+    pub fn castShape(
+        self: *World,
+        shape: Shape,
+        from: [3]f32,
+        to: [3]f32,
+        rot: [4]f32,
+        opts: QueryOpts,
+    ) !?ShapeCastHit {
+        if (shape == .mesh) return error.InvalidShape;
+        for ([_][3]f32{ from, to }) |vector| {
+            for (vector) |value| if (!std.math.isFinite(value)) return error.InvalidShape;
+        }
+        const normalized = normalizeQuat(rot) orelse return error.InvalidShape;
+        const created = try makeShape(shape);
+        defer created.release();
+        var raw: zphy.fabula_ext.ShapeCastHit = undefined;
+        const ignore_raw: u32 = if (opts.ignore) |id| @backingInt(id) else 0xFFFFFFFF;
+        zphy.fabula_ext.Fabula_CastShape(
+            @ptrCast(self.physics.getNarrowPhaseQuery()),
+            @ptrCast(created),
+            &from,
+            &normalized,
+            &to,
+            opts.layer_mask,
+            ignore_raw,
+            @intFromBool(opts.skip_sensors),
+            &raw,
+        );
+        if (raw.hit == 0) return null;
+        return .{
+            .body = @fromBackingInt(@intCast(raw.body_index)),
+            .pos = raw.pos,
+            .normal = raw.normal,
+            .fraction = raw.fraction,
+        };
     }
 
     // Writes body transforms into the linked entities' transforms.
@@ -509,7 +916,33 @@ pub const CharacterDesc = struct {
     max_slope_deg: f32 = 50,
     mass: f32 = 70,
     max_strength: f32 = 100,
+    layer: u8 = 0,
+    mask: u8 = collision_layer_mask_all,
 };
+
+var active_character_layer: u8 = 0;
+var active_character_mask: u8 = collision_layer_mask_all;
+
+const CharacterObjectFilter = struct {
+    pub fn shouldCollide(_: *const zphy.ObjectLayerFilter, layer: zphy.ObjectLayer) callconv(.c) bool {
+        const other_layer = layerOf(layer);
+        if (((active_character_mask >> @as(u3, @intCast(other_layer))) & 1) == 0) return false;
+        return ((maskOf(layer) >> @as(u3, @intCast(active_character_layer))) & 1) != 0;
+    }
+};
+
+const SensorBodyFilter = struct {
+    pub fn shouldCollide(_: *const zphy.BodyFilter, _: *const zphy.BodyId) callconv(.c) bool {
+        return true;
+    }
+
+    pub fn shouldCollideLocked(_: *const zphy.BodyFilter, body: *const zphy.Body) callconv(.c) bool {
+        return !zphy.Body.isSensor(body);
+    }
+};
+
+const character_object_filter = zphy.ObjectLayerFilter.init(CharacterObjectFilter);
+const character_body_filter = zphy.BodyFilter.init(SensorBodyFilter);
 
 /// CharacterVirtual wrapper: kinematic movement with capsule shape,
 /// ground state and velocity; no rigid body in the world. `update`
@@ -519,6 +952,8 @@ pub const Character = struct {
     entity: ecs.Entity,
     impl: *zphy.CharacterVirtual,
     previous_pos: [3]f32,
+    layer: u8 = 0,
+    mask: u8 = collision_layer_mask_all,
 
     pub fn destroy(self: *Character) void {
         self.world.removeCharacter(self);
@@ -551,7 +986,12 @@ pub const Character = struct {
                 self.setVelocity(v);
             }
         }
-        self.impl.update(dt, g, .{});
+        active_character_layer = self.layer;
+        active_character_mask = self.mask;
+        self.impl.update(dt, g, .{
+            .object_layer_filter = &character_object_filter,
+            .body_filter = &character_body_filter,
+        });
     }
 
     pub fn pos(self: *const Character) [3]f32 {
@@ -593,24 +1033,36 @@ const testing = std.testing;
 test "layer filters" {
     const bpi = BroadphaseLayerInterface{};
     try testing.expectEqual(broad_phase_layers_len, BroadphaseLayerInterface.getNumBroadPhaseLayers(&bpi.interface));
-    try testing.expectEqual(broad_phase_layers.non_moving, BroadphaseLayerInterface.getBroadPhaseLayer(&bpi.interface, object_layers.non_moving));
-    try testing.expectEqual(broad_phase_layers.moving, BroadphaseLayerInterface.getBroadPhaseLayer(&bpi.interface, object_layers.moving));
+    const moving_default = encodeObjectLayer(0, collision_layer_mask_all, .dynamic);
+    const static_default = encodeObjectLayer(0, collision_layer_mask_all, .static);
+    try testing.expectEqual(@as(u8, 0), layerOf(moving_default));
+    try testing.expectEqual(collision_layer_mask_all, maskOf(moving_default));
+    try testing.expectEqual(@as(zphy.BroadPhaseLayer, 1), BroadphaseLayerInterface.getBroadPhaseLayer(&bpi.interface, moving_default));
+    try testing.expectEqual(@as(zphy.BroadPhaseLayer, 0), BroadphaseLayerInterface.getBroadPhaseLayer(&bpi.interface, static_default));
 
     const vbp = ObjectVsBroadphaseFilter{};
-    try testing.expect(ObjectVsBroadphaseFilter.shouldCollide(&vbp.filter, object_layers.moving, broad_phase_layers.non_moving));
-    try testing.expect(ObjectVsBroadphaseFilter.shouldCollide(&vbp.filter, object_layers.moving, broad_phase_layers.moving));
-    try testing.expect(!ObjectVsBroadphaseFilter.shouldCollide(&vbp.filter, object_layers.non_moving, broad_phase_layers.non_moving));
-    try testing.expect(ObjectVsBroadphaseFilter.shouldCollide(&vbp.filter, object_layers.non_moving, broad_phase_layers.moving));
+    try testing.expect(ObjectVsBroadphaseFilter.shouldCollide(&vbp.filter, moving_default, @intCast(static_default & 0xFF)));
+    try testing.expect(ObjectVsBroadphaseFilter.shouldCollide(&vbp.filter, moving_default, @intCast(moving_default & 0xFF)));
+    try testing.expect(!ObjectVsBroadphaseFilter.shouldCollide(&vbp.filter, static_default, @intCast(static_default & 0xFF)));
 
     const pair = ObjectLayerPairFilter{};
-    try testing.expect(ObjectLayerPairFilter.shouldCollide(&pair.filter, object_layers.moving, object_layers.moving));
-    try testing.expect(ObjectLayerPairFilter.shouldCollide(&pair.filter, object_layers.moving, object_layers.non_moving));
-    try testing.expect(!ObjectLayerPairFilter.shouldCollide(&pair.filter, object_layers.non_moving, object_layers.non_moving));
-    try testing.expect(ObjectLayerPairFilter.shouldCollide(&pair.filter, object_layers.non_moving, object_layers.moving));
+    try testing.expect(ObjectLayerPairFilter.shouldCollide(&pair.filter, moving_default, moving_default));
+    try testing.expect(ObjectLayerPairFilter.shouldCollide(&pair.filter, moving_default, static_default));
+    try testing.expect(!ObjectLayerPairFilter.shouldCollide(&pair.filter, static_default, static_default));
+    try testing.expect(ObjectLayerPairFilter.shouldCollide(&pair.filter, static_default, moving_default));
 
-    try testing.expectEqual(object_layers.non_moving, objectLayerFor(.static));
-    try testing.expectEqual(object_layers.moving, objectLayerFor(.dynamic));
-    try testing.expectEqual(object_layers.moving, objectLayerFor(.kinematic));
+    // Per-body masks must agree in both directions.
+    const layer1_masks_2 = encodeObjectLayer(1, 1 << 2, .dynamic);
+    const layer2_masks_1 = encodeObjectLayer(2, 1 << 1, .dynamic);
+    const layer2_mask_none = encodeObjectLayer(2, 0, .dynamic);
+    try testing.expect(ObjectLayerPairFilter.shouldCollide(&pair.filter, layer1_masks_2, layer2_masks_1));
+    try testing.expect(!ObjectLayerPairFilter.shouldCollide(&pair.filter, layer1_masks_2, layer2_mask_none));
+    // Static bodies are always filtered against each other, even with masks.
+    try testing.expect(!ObjectLayerPairFilter.shouldCollide(
+        &pair.filter,
+        encodeObjectLayer(1, collision_layer_mask_all, .static),
+        encodeObjectLayer(2, collision_layer_mask_all, .static),
+    ));
 }
 
 test "drop a box onto a floor" {

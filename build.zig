@@ -240,11 +240,11 @@ pub fn build(b: *std.Build) void {
     // Native example executables share one launcher: the example
     // modules compile host + engine once instead of once per demo.
     const example_names = [_][]const u8{
-        "animation-demo", "audio-demo",        "batch-view",   "effects-demo",
-        "feles-level",    "first-person-maze", "gltf-view",    "hello-main",
-        "input-demo",     "nav-agents",        "nav-physics",  "physics-shapes",
-        "robot-arena",    "save-demo",         "shadow-boxes", "shadowmap",
-        "time-demo",      "ui-demo",
+        "animation-demo", "audio-demo",        "batch-view",  "effects-demo",
+        "feles-level",    "first-person-maze", "gltf-view",   "hello-main",
+        "input-demo",     "nav-agents",        "nav-physics", "physics-hooks",
+        "physics-shapes", "robot-arena",       "save-demo",   "shadow-boxes",
+        "shadowmap",      "time-demo",         "ui-demo",
     };
     const examples_mod = b.createModule(.{
         .root_source_file = b.path("examples/launcher.zig"),

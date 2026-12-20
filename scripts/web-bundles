@@ -12,12 +12,13 @@ example feles-level "Feles Tales Level" "A glTF level with colliders, navigation
     --preload-file examples/feles-level/assets@/examples/feles-level/assets -sSTACK_SIZE=8388608
 example first-person-maze "First-Person Maze" "A bitmap builds a textured maze with wall collision, mouse look, and a minimap" 0 script \
     --preload-file examples/first-person-maze/assets@/examples/first-person-maze/assets
-example gltf-view "glTF Viewer" "Loading and framing a glTF scene with lighting and shadows" 1 script \
+example gltf-view "glTF Viewer" "Loading and framing a glTF scene with lighting and shadows" 0 script \
     --preload-file assets/test/gltf/waterfallGuide18.gltf@/waterfallGuide18.gltf -sSTACK_SIZE=8388608
-example hello-main "Hello Main" "Starting Janet, calling the engine through the fbl modules, and handling script errors" 1 script
-example input-demo "Input Demo" "Action-based input with WASD to move and click to fire" 1 script
+example hello-main "Hello Main" "Starting Janet, calling the engine through the fbl modules, and handling script errors" 0 script
+example input-demo "Input Demo" "Action-based input with WASD to move and click to fire" 0 script
 example nav-agents "Navigation Agents" "Agents use a Recast navigation mesh to find paths around a wall" 0 nav -sSTACK_SIZE=8388608
 example nav-physics "Navigation and Physics" "Agents navigate a level with static colliders and pushable crates" 0 phys-nav -sSTACK_SIZE=8388608
+example physics-hooks "Physics Hooks" "Contact events, sensors, collision layers, joints, shape casts, filtered raycasts, hulls, and body rotation" 0 phys
 example physics-shapes "Physics Shapes" "Jolt physics with boxes, capsules, and spheres you can launch" 0 phys -sSTACK_SIZE=8388608
 example robot-arena "Robot Arena" "A Janet game with combat, knockback, scoring, pause, a settings menu, UI scaling, and post effects" 0 phys-nav \
     --preload-file assets/examples/robot.glb@/assets/examples/robot.glb \

@@ -121,6 +121,7 @@ pub fn build(b: *std.Build) void {
         .files = &.{
             "libs/JoltC/JoltPhysicsC.cpp",
             "libs/JoltC/JoltPhysicsC_Extensions.cpp",
+            "libs/JoltC/FabulaPhysicsC.cpp",
             src_dir ++ "/AABBTree/AABBTreeBuilder.cpp",
             src_dir ++ "/Core/Color.cpp",
             src_dir ++ "/Core/Factory.cpp",
