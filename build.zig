@@ -185,6 +185,18 @@ pub fn build(b: *std.Build) void {
     // engine suite (drops a box onto a floor and checks entity<->body sync).
     engine_mod.addImport("zjolt", zjolt_dep.module("root"));
     engine_mod.linkLibrary(zjolt_dep.artifact("joltc"));
+    engine_mod.addIncludePath(b.path("vendor/zjolt/libs"));
+    engine_mod.addIncludePath(b.path("vendor/zjolt/libs/JoltC"));
+    engine_mod.addCSourceFile(.{
+        .file = b.path("src/jolt_ext.cpp"),
+        .flags = &.{
+            "-std=c++17",
+            "-fno-exceptions",
+            "-fno-access-control",
+            "-fno-sanitize=undefined",
+            "-DJPH_CROSS_PLATFORM_DETERMINISTIC",
+        },
+    });
 
     const zrecast_dep = b.dependency("zrecast", .{ .target = target, .optimize = optimize });
     _ = zrecast_dep.artifact("zrecast");
@@ -240,11 +252,11 @@ pub fn build(b: *std.Build) void {
     // Native example executables share one launcher: the example
     // modules compile host + engine once instead of once per demo.
     const example_names = [_][]const u8{
-        "animation-demo", "audio-demo",        "batch-view",   "effects-demo",
-        "feles-level",    "first-person-maze", "gltf-view",    "hello-main",
-        "input-demo",     "nav-agents",        "nav-physics",  "physics-shapes",
-        "robot-arena",    "save-demo",         "shadow-boxes", "shadowmap",
-        "time-demo",      "ui-demo",
+        "animation-demo", "audio-demo",        "batch-view",  "effects-demo",
+        "feles-level",    "first-person-maze", "gltf-view",   "hello-main",
+        "input-demo",     "nav-agents",        "nav-physics", "physics-hooks",
+        "physics-shapes", "robot-arena",       "save-demo",   "shadow-boxes",
+        "shadowmap",      "time-demo",         "ui-demo",
     };
     const examples_mod = b.createModule(.{
         .root_source_file = b.path("examples/launcher.zig"),

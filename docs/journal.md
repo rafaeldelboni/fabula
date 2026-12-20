@@ -3499,3 +3499,35 @@ Agents read this first; the latest entry is the current truth.
   commands and explains which native tools and libraries each needs.
   Verified the starter's Apple Silicon, Intel macOS, and WebAssembly
   release builds against the local engine.
+- 2026-12-19 — Phase 7 physics gameplay hooks. New `src/jolt_ext.cpp`
+  (compiled into the engine module natively and into the joltc archive
+  by `scripts/web-build`) adds filtered ray/shape queries and
+  constraint creation on top of the pinned vendored joltc, keeping
+  `vendor/zjolt` untouched. Collision layers: bodies carry `:layer`
+  (0..7) and an 8-bit `:mask` (number or layer list), packed into the
+  Jolt object layer (mask high byte, layer bits 1..3, moving bit 0);
+  broad-phase mirrors the low byte (16 layers), static-static stays
+  filtered, and `fbl.phys/set-layer!` changes it at runtime. Characters
+  accept `:layer`/`:mask`, filter bodies through the same masks, and
+  skip sensor bodies. Sensors (`:sensor true`) report overlaps through
+  a `ContactListener` wired to `fbl.phys/contact-events` (`:added` and
+  `:removed`, entity ids, pose, `:sensor` flag; removed keeps the last
+  pose). `fbl.phys/raycast` accepts `:mask`/`:ignore`/`:sensors`;
+  `fbl.phys/shape-cast` sweeps convex shapes from `:from` to `:to`
+  (`:rot`, `:mask`, `:ignore`, `:sensors`). Shapes grew convex hull
+  (`:hull :points`) and tapered capsule; `fbl.phys/set-rot!` sets and
+  normalizes body rotation; `fbl.phys/joint-add!`/`joint-remove!`
+  support fixed, point, hinge, slider, distance and cone joints (world
+  or local space, optional world attachment, points/axes/limits/
+  friction, auto-detect), with joints freed when either body is
+  destroyed and bodies activated when a joint goes away. Added
+  `examples/physics-hooks` (live sensor pad, layer ghost wall, hull and
+  tapered capsule, hinge/slider joints, shape-cast sweep, filtered
+  raycast pair, kinematic spinner, contact/event HUD) wired into the
+  catalog, native launcher, web bundles, README table, protocol docs
+  and regenerated fbl stubs. Robot Arena gained a shock-pad sensor that
+  damages enemies through contact events, and its punch/LOS raycasts
+  now use `{:sensors false}` so triggers never block combat. Gates:
+  `scripts/check` (fmt, engine tests, ReleaseSafe native, all 20 wasm
+  example bundles, web-guard), native physics-hooks and Robot Arena
+  screenshots, and `scripts/example-index check`.

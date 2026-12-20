@@ -8,7 +8,7 @@
 (def punch-alignment 0.66)
 
 (defn- visible-enemy? [from enemy pos]
-  (let [hit (fbl.phys/raycast from pos)]
+  (let [hit (fbl.phys/raycast from pos {:sensors false})]
     (= enemy (get hit :body))))
 
 (defn punch!
@@ -26,7 +26,7 @@
            (< (planar/distance pos target) (config :punch-reach))
            (< (math/abs (- (pos 1) (target 1))) punch-half-height)
            (> (+ (* dx fx) (* dz fz)) punch-alignment))
-          (let [hit (fbl.phys/raycast pos target)
+          (let [hit (fbl.phys/raycast pos target {:sensors false})
                 connected (= enemy (get hit :body))]
             (array/push rays {:from pos :to (or (get hit :pos) target) :hit connected})
             (when connected

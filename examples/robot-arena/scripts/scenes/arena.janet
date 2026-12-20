@@ -12,6 +12,14 @@
             {:pos [0 0.4 -13] :half [13 0.4 0.25]}
             {:pos [0 0.4 13] :half [13 0.4 0.25]}])
 (def spawns [[-8 0 -8] [0 0 -10] [8 0 -8] [-9 0 2] [9 0 2] [0 0 10]])
+(def pad-pos [8 0.08 8])
+(def pad-half [1.6 0.08 1.6])
+(var pad-id nil)
+
+(defn pad
+  "Return the shock pad sensor body id."
+  []
+  pad-id)
 
 (defn- box-soup
   "Make a navmesh obstacle from a box collider."
@@ -63,12 +71,22 @@
       (each wall walls
         (fbl.ent/new! :arena-world {:mesh (if (= ((wall :half) 0) 0.25) wall-x wall-z)
                                     :pos (wall :pos)}))
-      (fbl.render/light-add! {:kind :directional :dir [0.5 0.9 -0.35]
-                              :color [1 0.93 0.81]
-                              :cast-shadows true}))))
+      (set pad-id (fbl.phys/body-add!
+                    {:origin :arena-world :shape {:kind :box :size pad-half}
+                     :pos pad-pos :motion :static :sensor true
+                     :layer 3 :mask [0 3]}))
+      (let [pad-mesh (fbl.render/gen-mesh! {:kind :cube :size [3.2 0.16 3.2]}
+                                           [0.95 0.55 0.22])
+            pad-entity (fbl.ent/new! :arena-world {:mesh pad-mesh :pos pad-pos})]
+        (fbl.ent/set-material! pad-entity {:emissive [0.35 0.16 0.04]}))
+      (let [light (fbl.render/light-add! {:kind :directional :dir [0.5 0.9 -0.35]
+                                          :color [1 0.93 0.81]
+                                          :cast-shadows true})]
+        {:light light :pad pad-id}))))
 
 (defn destroy!
-  "Release the arena geometry and its light."
-  [light]
+  "Release the arena geometry, shock pad, and light."
+  [rig]
   (fbl.ent/remove-by-origin! :arena-world)
-  (fbl.render/light-remove! light))
+  (fbl.render/light-remove! (rig :light))
+  (set pad-id nil))

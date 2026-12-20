@@ -71,6 +71,7 @@ Janet examples include a network REPL and hot reload.
 | [Input Demo](https://rafaeldelboni.github.io/fabula/examples/fabula-input-demo.html) | `run-input-demo` | Action-based input with WASD to move and click to fire |
 | [Navigation Agents](https://rafaeldelboni.github.io/fabula/examples/fabula-nav-agents.html) | `run-nav-agents` | Agents use a Recast navigation mesh to find paths around a wall |
 | [Navigation and Physics](https://rafaeldelboni.github.io/fabula/examples/fabula-nav-physics.html) | `run-nav-physics` | Agents navigate a level with static colliders and pushable crates |
+| [Physics Hooks](https://rafaeldelboni.github.io/fabula/examples/fabula-physics-hooks.html) | `run-physics-hooks` | Contact events, sensors, collision layers, joints, shape casts, filtered raycasts, hulls, and body rotation |
 | [Physics Shapes](https://rafaeldelboni.github.io/fabula/examples/fabula-physics-shapes.html) | `run-physics-shapes` | Jolt physics with boxes, capsules, and spheres you can launch |
 | [Robot Arena](https://rafaeldelboni.github.io/fabula/examples/fabula-robot-arena.html) | `run-robot-arena` | A Janet game with combat, knockback, scoring, pause, a settings menu, UI scaling, and post effects |
 | [Save Data Demo](https://rafaeldelboni.github.io/fabula/examples/fabula-save-demo.html) | `run-save-demo` | Persistent key/value save data on native files and the browser |

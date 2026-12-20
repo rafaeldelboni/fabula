@@ -18,6 +18,7 @@ example hello-main "Hello Main" "Starting Janet, calling the engine through the 
 example input-demo "Input Demo" "Action-based input with WASD to move and click to fire" 1 script
 example nav-agents "Navigation Agents" "Agents use a Recast navigation mesh to find paths around a wall" 0 nav -sSTACK_SIZE=8388608
 example nav-physics "Navigation and Physics" "Agents navigate a level with static colliders and pushable crates" 0 phys-nav -sSTACK_SIZE=8388608
+example physics-hooks "Physics Hooks" "Contact events, sensors, collision layers, joints, shape casts, filtered raycasts, hulls, and body rotation" 0 phys
 example physics-shapes "Physics Shapes" "Jolt physics with boxes, capsules, and spheres you can launch" 0 phys -sSTACK_SIZE=8388608
 example robot-arena "Robot Arena" "A Janet game with combat, knockback, scoring, pause, a settings menu, UI scaling, and post effects" 0 phys-nav \
     --preload-file assets/examples/robot.glb@/assets/examples/robot.glb \

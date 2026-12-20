@@ -11,6 +11,7 @@ const hello_main = @import("hello-main/main.zig");
 const input_demo = @import("input-demo/main.zig");
 const nav_agents = @import("nav-agents/main.zig");
 const nav_physics = @import("nav-physics/main.zig");
+const physics_hooks = @import("physics-hooks/main.zig");
 const physics_shapes = @import("physics-shapes/main.zig");
 const robot_arena = @import("robot-arena/main.zig");
 const save_demo = @import("save-demo/main.zig");
@@ -36,6 +37,7 @@ const entries = [_]Entry{
     .{ .name = "input-demo", .run = input_demo.run },
     .{ .name = "nav-agents", .run = nav_agents.run },
     .{ .name = "nav-physics", .run = nav_physics.run },
+    .{ .name = "physics-hooks", .run = physics_hooks.run },
     .{ .name = "physics-shapes", .run = physics_shapes.run },
     .{ .name = "robot-arena", .run = robot_arena.run },
     .{ .name = "save-demo", .run = save_demo.run },
