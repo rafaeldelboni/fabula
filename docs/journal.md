@@ -3541,3 +3541,12 @@ Agents read this first; the latest entry is the current truth.
   bundle boots in headless Chromium (hello print, input-demo scene,
   gltf-view render); only triangle keeps ASYNCIFY for its synchronous
   raylib loop.
+- 2026-12-20 — Refactored the PR workflow only. Checks are lint,
+  test (Ubuntu/macOS matrix, Debug `zig build test`), build
+  (Ubuntu/macOS matrix, `zig build -Doptimize=safe`), and the
+  independent wasm bundles + Pages preview job. Native jobs skip
+  `.zig-cache` caching because Zig 0.17 C cache keys include source
+  mtime/inode and miss on fresh checkouts; setup-zig caching stays on
+  for wasm, where it hits. Release workflow unchanged. Gates: fmt,
+  example-index, engine and vendored tests, safe native build, wasm
+  release bundles with web-guard.
