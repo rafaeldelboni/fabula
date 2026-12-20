@@ -3541,3 +3541,15 @@ Agents read this first; the latest entry is the current truth.
   bundle boots in headless Chromium (hello print, input-demo scene,
   gltf-view render); only triangle keeps ASYNCIFY for its synchronous
   raylib loop.
+- 2026-12-20 — Refactored CI workflows. PR now runs lint, a native matrix
+  (Ubuntu and macOS, each running tests and the safe build with the same
+  `-Doptimize=safe` so Jolt/raylib/engine compile once per OS), and the
+  wasm bundles plus Pages preview job. The wasm job stays separate because
+  it uses the Emscripten toolchain and its own emcc object cache. Dropped
+  the `.zig-cache` Actions cache and disabled `setup-zig` caching: Zig 0.17
+  cache manifests key source inputs by mtime and inode, so fresh checkouts
+  on hosted runners always miss, and the action's duplicate cache pushed
+  total usage past the 10 GB quota. Release now shares the emsdk and emcc
+  cache keys with PR. Gates: fmt check, example-index check,
+  `zig build test`, `zig build test -Doptimize=safe`, safe native build,
+  and the release wasm example bundles with web-guard.
