@@ -27,7 +27,13 @@ npx http-server zig-out/web
 
 Open `my-game.html` from the local server. Physics and navigation are
 enabled by default. Remove unused features from `--features` in
-`build.zig` to reduce the bundle size.
+`build.zig` to reduce the bundle size. The wasm bundle uses a 1 MB stack;
+raise it with `zig build wasm -Dwasm-stack-size=2097152` if needed.
+
+If the wasm page traps with `RuntimeError: index out of bounds`,
+`memory access out of bounds`, or `unreachable` at startup or on a deep
+call while the native build runs, the stack is probably too small. Raise
+`-Dwasm-stack-size` and rebuild.
 
 ## Assets
 

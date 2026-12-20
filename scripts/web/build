@@ -14,6 +14,9 @@
 
 WEBB_OUT=${WEBB_OUT:-zig-out/web}
 WEBB_TMP=$WEBB_OUT/tmp
+# Shared wasm stack: the stack is fixed at link time, and one Jolt contact
+# step already needs about 69 KB. One safe default beats per-bundle flags.
+WEBB_STACK_SIZE=${WEBB_STACK_SIZE:-1048576}
 # Output name prefix: the engine bundles ship as fabula-<name>.*; games
 # carry their own exe name (WEBB_PREFIX= in scripts/wasm-build).
 WEBB_PREFIX=${WEBB_PREFIX:-fabula-}
@@ -422,8 +425,8 @@ HREOF
 
 # The emcc link. Usage: webb_link <bundle> <async:0|1> <objs...> -- <emcc args...>
 # objs: the zig object first, then janet.o, archives and raylib objects
-# in link order. args: -sSTACK_SIZE, preloads, -sDEFAULT_TO_CXX and any
-# other per-bundle emcc options.
+# in link order. args: preloads, -sDEFAULT_TO_CXX and any other per-bundle
+# emcc options (the shared stack size is applied here).
 webb_link() {
     local bundle=$1 async=$2
     shift 2
@@ -440,6 +443,7 @@ webb_link() {
         --js-library "$WEBB_ROOT/scripts/web/js/pointer.js" \
         --js-library "$WEBB_ROOT/scripts/web/js/storage.js" \
         -sALLOW_MEMORY_GROWTH=1 -sUSE_GLFW=3 -sMAX_WEBGL_VERSION=2 \
+        -sSTACK_SIZE="$WEBB_STACK_SIZE" \
         -sEXPORTED_RUNTIME_METHODS=ccall -sEXPORT_ALL \
         $async_flag \
         "${WEBB_PAGE_ARGS[@]}" \

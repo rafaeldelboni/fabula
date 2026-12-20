@@ -71,7 +71,20 @@ verifies the renderer on native and web targets.
   host object per feature profile (cached by source mtime) and add a
   tiny entry object; native examples build one `fabula-examples`
   launcher, and the `run-<example>` steps pass the example name. Host
-  and engine compile once instead of once per example.
+  and engine compile once instead of once per example. Every wasm link
+  gets a shared 1 MB stack from `scripts/web/build` (`WEBB_STACK_SIZE`
+  overrides it; `scripts/wasm-build` exposes `--stack-size`), so new
+  bundles do not need their own stack flag.
+
+### Wasm stack overflows
+
+The wasm stack is fixed at link time. A stack overflow from a deep call
+or large frame usually appears as `RuntimeError: index out of bounds`,
+`memory access out of bounds`, or `unreachable`, often at startup while
+the native build works. A later callback may also fail after the first
+trap corrupts the stack pointer. Raise the stack with `WEBB_STACK_SIZE`
+for engine builds, `scripts/wasm-build --stack-size=<bytes>` for game
+bundles, or `zig build wasm -Dwasm-stack-size=<bytes>` in the template.
 
 ## Distribution
 
@@ -97,7 +110,8 @@ See the [template guide](../template/README.md) for build commands.
   to the engine: the template's `build.zig` exposes a `zig build wasm`
   step that runs the engine's `scripts/wasm-build` through the
   dependency path (`dep.path("scripts/wasm-build")`, with `--name` from
-  the game's exe and configurable `--features`). `scripts/wasm-build` runs
+  the game's exe, configurable `--features`, and `--stack-size` from the
+  template's `-Dwasm-stack-size`). `scripts/wasm-build` runs
   from the game repo root. Zig is the system compiler on `PATH`;
   Emscripten comes from the pinned emsdk in `FABULA_DIR`, the
   bootstrapped shared cache (`zig build install-tools` into

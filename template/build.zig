@@ -44,6 +44,7 @@ pub fn build(b: *std.Build) void {
     // tooling: releases build with -Dnetrepl=false and compile zero
     // server code. Forwarded into the engine dependency.
     const netrepl = b.option(bool, "netrepl", "Include the netrepl server (dev tooling)") orelse true;
+    const wasm_stack_size = b.option(u32, "wasm-stack-size", "Wasm stack size in bytes (default 1 MB)");
 
     // The engine dependency carries the engine + host modules and links
     // its vendored deps (janet, jolt, recast, raylib) itself.
@@ -87,6 +88,9 @@ pub fn build(b: *std.Build) void {
     wasm_cmd.addArgs(&.{ "--features", "phys,nav" });
     if (!netrepl) {
         wasm_cmd.addArg("--release");
+    }
+    if (wasm_stack_size) |size| {
+        wasm_cmd.addArgs(&.{ "--stack-size", b.fmt("{d}", .{size}) });
     }
     wasm_step.dependOn(&wasm_cmd.step);
 
