@@ -32,7 +32,7 @@ jobs:
 
       - name: Commit example table refresh
         run: |
-          scripts/example-index update
+          scripts/site/example-index update
           if ! git diff --quiet README.md; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -42,14 +42,14 @@ jobs:
           fi
 
       - name: Compile web examples
-        run: scripts/wasm-compile-examples --release
+        run: scripts/web/compile-examples --release
 
       - name: Generate Fabula site
         env:
           PAGES_URL: ${{ steps.pages.outputs.base_url }}
         run: |
-          STABILIS=$(scripts/install-stabilis "$RUNNER_TEMP")
-          STABILIS="$STABILIS" scripts/build-pages
+          STABILIS=$(scripts/site/install-stabilis "$RUNNER_TEMP")
+          STABILIS="$STABILIS" scripts/site/build-pages
 
       - uses: actions/upload-pages-artifact@v4
         with:

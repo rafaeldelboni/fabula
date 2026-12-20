@@ -137,7 +137,7 @@ pub fn build(b: *std.Build) void {
     features.addOption(bool, "netrepl", b.option(bool, "netrepl", "Include the netrepl server") orelse true);
     engine_mod.addOptions("features", features);
 
-    // Janet as a static lib out of the engine module: scripts/wasm links
+    // Janet as a static lib out of the engine module: scripts/web/build links
     // an emcc-compiled janet object onto the engine zig object for web
     // bundles instead of carrying the janet.c source through zig.
     const janet_lib = b.addLibrary(.{

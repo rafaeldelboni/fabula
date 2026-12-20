@@ -11,6 +11,6 @@ command -v "$ZIG" >/dev/null 2>&1 || {
 "$ZIG" fmt build.zig src/ --check
 "$ZIG" build test
 "$ZIG" build -Doptimize=safe
-./scripts/wasm-compile-examples
-./scripts/web-guard
+./scripts/web/compile-examples
+./scripts/web/guard
 echo "check ok"

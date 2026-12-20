@@ -62,12 +62,12 @@ verifies the renderer on native and web targets.
   support script hot reload and the localhost netrepl. Windows remains
   a possible later target.
 - The shared host in `src/host.zig` runs the browser loop with
-  `requestAnimationFrame`. The [example builder](../scripts/wasm-compile-examples)
-  and [game builder](../scripts/wasm-build) both run `scripts/web-guard`
+  `requestAnimationFrame`. The [example builder](../scripts/web/compile-examples)
+  and [game builder](../scripts/wasm-build) both run `scripts/web/guard`
   to check bundle size, expected physics and navigation libraries, and
   Asyncify settings. The example builder launches all selected bundles
   in parallel and accepts example names to rebuild only those bundles
-  (`scripts/wasm-compile-examples ui-demo`). Example bundles share one
+  (`scripts/web/compile-examples ui-demo`). Example bundles share one
   host object per feature profile (cached by source mtime) and add a
   tiny entry object; native examples build one `fabula-examples`
   launcher, and the `run-<example>` steps pass the example name. Host
@@ -103,7 +103,7 @@ See the [template guide](../template/README.md) for build commands.
   bootstrapped shared cache (`zig build install-tools` into
   `~/.cache/fabula/tools`), or the system `emcc` (warned fallback,
   because the emsdk is not packaged: vendors travel, tools do not). It
-  ends with the web-guard contract checks. Game repos carry no wasm
+  ends with the bundle contract checks. Game repos carry no wasm
   tooling and updates ride the dependency.
 - **Downstream CI**: `zig build` (native) plus `zig build wasm`
   (bundle + contracts) from the boilerplate, nothing else.
@@ -129,13 +129,13 @@ In GitHub Settings → Pages, set the source to **GitHub Actions**.
 If the `github-pages` environment restricts deployments, allow tags
 matching `v*` there.
 
-Add or edit examples in `scripts/web-bundles`; the compiler, bundle
+Add or edit examples in `scripts/web/bundles`; the compiler, bundle
 checks, and the README example table read that catalog. Refresh the
-README table with `scripts/example-index update`. Pull requests check
+README table with `scripts/site/example-index update`. Pull requests check
 the table, and release CI commits a refresh alongside the Pages build.
 
-To preview the release site, run `scripts/wasm-compile-examples --release`,
-then run `scripts/build-pages` with Stabilis 0.1.19 on `PATH` or set
+To preview the release site, run `scripts/web/compile-examples --release`,
+then run `scripts/site/build-pages` with Stabilis 0.1.19 on `PATH` or set
 `STABILIS` to its executable. Serve the result from `zig-out/pages`.
 
 ## Binary budget (CI-enforced)
@@ -224,7 +224,7 @@ their GPU resources through explicit teardown.
 - For WASM, the system Zig compiler builds `wasm32-freestanding` objects,
   and Emscripten links them. The web entry point is `__main_argc_argv`.
   See the [example entry point](../examples/triangle/main.zig) and
-  [shared web build](../scripts/web-build).
+  [shared web build](../scripts/web/build).
 
 ## Inputs
 
@@ -242,7 +242,10 @@ fabula/
 ├── src/            engine (Zig)
 ├── vendor/         janet.c, recastnavigation, zjolt shim, etc.
 ├── examples/       example games and demos
-├── scripts/        build tools and Janet libraries
+├── scripts/        engine build tools, web JS, site tooling, and Janet libraries
+│   ├── lib/fbl/    editor-facing Janet stubs
+│   ├── web/        shared web build, example catalog, JS bridges
+│   └── site/       Pages build, README example index, Stabilis install
 ├── template/       starter for new games
 ├── assets/         shared example and test assets
 └── docs/           guides, API reference, and development notes

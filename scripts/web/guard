@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -e
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 
-. ./scripts/web-build
+. ./scripts/web/build
 ONLY=("$@")
 selected() {
     [ "${#ONLY[@]}" -eq 0 ] && return 0
@@ -23,5 +23,5 @@ example() {
     webb_guard_one "$1" "$no_async" "$phys" "$nav"
 }
 
-. ./scripts/web-bundles
-echo "web-guard ok: asyncify/jolt/recast/budget contracts hold"
+. ./scripts/web/bundles
+echo "web guard ok: asyncify/jolt/recast/budget contracts hold"

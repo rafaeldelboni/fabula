@@ -1,6 +1,6 @@
 #!/bin/sh
 # Engine checkout bootstrap: installs the pinned emsdk into the
-# repo's tools/ (scripts/wasm-compile-examples resolves it there).
+# repo's tools/ (scripts/web/compile-examples resolves it there).
 # Zig comes from PATH (0.17.x).
 #
 # The emsdk pin lives in scripts/install-tools — the single source;

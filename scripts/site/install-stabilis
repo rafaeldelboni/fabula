@@ -1,7 +1,7 @@
 #!/bin/sh
 set -e
 
-destination=${1:?Usage: scripts/install-stabilis DESTINATION}
+destination=${1:?Usage: scripts/site/install-stabilis DESTINATION}
 asset=stabilis-v0.1.19-x86_64-linux-musl
 archive="$destination/$asset.zip"
 mkdir -p "$destination"

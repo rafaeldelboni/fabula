@@ -6,7 +6,7 @@
 #
 # Everything shared (raylib/janet objects, the engine module wiring,
 # the jolt/zrecast archive recipes, emcc shapes, hot-reload JS, the
-# bundle contract check) lives in the engine's scripts/web-build —
+# bundle contract check) lives in the engine's scripts/web/build —
 # this entry assembles one game's inputs on top of it. The engine owns
 # the contracts; game repos redistribute no wasm tooling. Game layout
 # expected: src/main.zig (thin main over the host harness), scripts/
@@ -79,7 +79,7 @@ if [ -n "$EMSDK" ]; then
 fi
 export WEBB_ROOT="$ROOT"
 export WEBB_ZIG="$ZIG"
-. "$ROOT/scripts/web-build"
+. "$ROOT/scripts/web/build"
 # The game bundle carries the game's own exe name (no fabula- prefix).
 WEBB_PREFIX=""
 webb_raylib_objects

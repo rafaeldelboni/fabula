@@ -1,4 +1,4 @@
-// Fabula web hot-reload poller (scripts/wasm-compile-examples pattern, shared with game
+// Fabula web hot-reload poller (scripts/web/compile-examples pattern, shared with game
 // templates): the bundle shell polls the served game scripts listed in
 // FABULA_HOTRELOAD_FILES (each a /path within the served tree, set by
 // the build) and mirrors saves into the emscripten virtual FS, where

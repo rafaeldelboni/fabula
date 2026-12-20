@@ -1,4 +1,5 @@
 # name, title, description, Asyncify, build profile, extra emcc arguments
+# Read by scripts/web/compile-examples, scripts/web/guard, and scripts/site/example-index.
 example animation-demo "Animation Demo" "Per-entity clips, crossfades, events, speed control, and morph targets" 0 script \
     --preload-file assets/examples/robot.glb@/assets/examples/robot.glb \
     --preload-file assets/examples/morph.glb@/assets/examples/morph.glb -sSTACK_SIZE=8388608

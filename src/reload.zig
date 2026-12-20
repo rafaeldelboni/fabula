@@ -16,7 +16,7 @@
 // The watcher is dev-bundle tooling and never ships: native rides
 // features.netrepl (the -Dnetrepl=false game-release switch strips it
 // with the server); web dev bundles keep it on because the JS-side
-// poller in the web shell feeds its stat watch (see scripts/wasm).
+// poller in the web shell feeds its stat watch (see scripts/web/build).
 // The reload! cfun itself is a tiny Janet eval and stays everywhere.
 const std = @import("std");
 const fbl = @import("fbl.zig");

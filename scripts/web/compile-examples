@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 set -e
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 
 RELEASE=0
 ONLY=()
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --release) RELEASE=1; shift ;;
-        -*) echo "usage: scripts/wasm-compile-examples [--release] [example ...]" >&2; exit 1 ;;
+        -*) echo "usage: scripts/web/compile-examples [--release] [example ...]" >&2; exit 1 ;;
         *) ONLY+=("$1"); shift ;;
     esac
 done
@@ -24,7 +24,7 @@ fi
 . tools/emsdk/emsdk_env.sh >/dev/null 2>&1
 export WEBB_ROOT=$PWD
 export WEBB_ZIG=$(command -v zig)
-. ./scripts/web-build
+. ./scripts/web/build
 
 # Shared inputs first; the per-example jobs below must not race on them.
 webb_raylib_objects
@@ -59,7 +59,7 @@ collect_example() {
     NEEDED_PROFILES+=("$profile")
 }
 example() { collect_example "$@"; }
-. ./scripts/web-bundles
+. ./scripts/web/bundles
 HOST_PIDS=()
 for profile in "${NEEDED_PROFILES[@]}"; do
     case "$profile" in
@@ -78,7 +78,7 @@ for profile in "${NEEDED_PROFILES[@]}"; do
 done
 for pid in "${HOST_PIDS[@]}"; do
     if ! wait "$pid"; then
-        echo "wasm-compile-examples: shared host object build failed" >&2
+        echo "compile-examples: shared host object build failed" >&2
         exit 1
     fi
 done
@@ -127,7 +127,7 @@ example() {
     BUILD_PIDS+=("$!")
 }
 
-. ./scripts/web-bundles
+. ./scripts/web/bundles
 
 FAILED=0
 for pid in "${BUILD_PIDS[@]}"; do
@@ -141,13 +141,13 @@ if [ "${#ONLY[@]}" -gt 0 ]; then
             [ "$want" = "$got" ] && found=1
         done
         if [ "$found" = 0 ]; then
-            echo "wasm-compile-examples: unknown example '$want'" >&2
+            echo "compile-examples: unknown example '$want'" >&2
             exit 1
         fi
     done
 fi
 if [ "$FAILED" != 0 ]; then
-    echo "wasm-compile-examples: one or more bundles failed" >&2
+    echo "compile-examples: one or more bundles failed" >&2
     exit 1
 fi
 
@@ -155,4 +155,4 @@ if [ "$RELEASE" = 0 ] && [ ! -e "$WEBB_OUT/examples" ]; then
     ln -s ../../examples "$WEBB_OUT/examples"
 fi
 
-./scripts/web-guard "${ONLY[@]}"
+./scripts/web/guard "${ONLY[@]}"
