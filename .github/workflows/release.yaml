@@ -22,22 +22,13 @@ jobs:
         id: pages
 
       - uses: mlugg/setup-zig@v2
-        with:
-          use-cache: false
 
-      - name: Cache emsdk 7.0.1
-        uses: actions/cache@v4
+      - uses: actions/cache@v4
         with:
           path: tools/emsdk
-          key: emsdk-7.0.1
+          key: release-tools-${{ runner.os }}-${{ hashFiles('scripts/install-tools') }}
 
       - run: tools/install.sh
-
-      - name: Cache emcc objects + archives
-        uses: actions/cache@v4
-        with:
-          path: zig-out/web/tmp
-          key: wasm-cc-${{ hashFiles('scripts/wasm-compile-examples', 'scripts/web-build', 'vendor/**/*.c', 'vendor/**/*.cpp', 'vendor/**/*.h') }}
 
       - name: Commit example table refresh
         run: |

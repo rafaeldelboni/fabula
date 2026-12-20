@@ -3541,24 +3541,12 @@ Agents read this first; the latest entry is the current truth.
   bundle boots in headless Chromium (hello print, input-demo scene,
   gltf-view render); only triangle keeps ASYNCIFY for its synchronous
   raylib loop.
-- 2026-12-20 — Refactored CI workflows. PR now runs lint, a native matrix
-  (Ubuntu and macOS, each running tests and the safe build with the same
-  `-Doptimize=safe` so Jolt/raylib/engine compile once per OS), and the
-  wasm bundles plus Pages preview job. The wasm job stays separate because
-  it uses the Emscripten toolchain and its own emcc object cache. Dropped
-  the `.zig-cache` Actions cache and disabled `setup-zig` caching: Zig 0.17
-  cache manifests key source inputs by mtime and inode, so fresh checkouts
-  on hosted runners always miss, and the action's duplicate cache pushed
-  total usage past the 10 GB quota. Release now shares the emsdk and emcc
-  cache keys with PR. Gates: fmt check, example-index check,
-  `zig build test`, `zig build test -Doptimize=safe`, safe native build,
-  and the release wasm example bundles with web-guard.
-- 2026-12-20 — CI follow-up after timing PR #47 against PR #45. Running
-  tests with `-Doptimize=safe` was slower (safe test compile) and
-  serializing test+build made Linux wall time 3m25s worse; wasm went
-  from 41s to 3m41s when `setup-zig` caching was disabled there. Final
-  PR shape: separate `test` and `build` matrices over Ubuntu and macOS
-  (Debug tests and safe build run in parallel per OS), `setup-zig`
-  cache off for native jobs and back on for wasm, and the wasm job stays
-  independent (no `needs`) so it starts with the rest. Wasm still keeps
-  the shared emsdk and emcc caches.
+- 2026-12-20 — Refactored the PR workflow only. Checks are lint,
+  test (Ubuntu/macOS matrix, Debug `zig build test`), build
+  (Ubuntu/macOS matrix, `zig build -Doptimize=safe`), and the
+  independent wasm bundles + Pages preview job. Native jobs skip
+  `.zig-cache` caching because Zig 0.17 C cache keys include source
+  mtime/inode and miss on fresh checkouts; setup-zig caching stays on
+  for wasm, where it hits. Release workflow unchanged. Gates: fmt,
+  example-index, engine and vendored tests, safe native build, wasm
+  release bundles with web-guard.
