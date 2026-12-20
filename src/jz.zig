@@ -7,18 +7,14 @@
 const std = @import("std");
 pub const j = @import("janet_h.zig");
 
-extern var stdout: ?*anyopaque;
-extern fn fputs(s: [*:0]const u8, stream: ?*anyopaque) c_int;
+extern fn printf(format: [*:0]const u8, ...) c_int;
 
 // Host stdout with janet-side newline formatting (console.log on web).
 // Oversized lines drop with a marker instead of failing the game.
 pub fn printZ(comptime fmt: []const u8, args: anytype) void {
     var buf: [2048]u8 = undefined;
-    const line = std.mem.printSentinel(&buf, fmt, args, 0) catch {
-        _ = fputs("jz.printZ: line too long\n", stdout);
-        return;
-    };
-    _ = fputs(line.ptr, stdout);
+    const line = std.mem.printSentinel(&buf, fmt, args, 0) catch "jz.printZ: line too long\n";
+    _ = printf("%s", line.ptr);
 }
 
 fn extractArg(comptime T: type, v: j.Janet, comptime name: []const u8, comptime idx: usize) T {

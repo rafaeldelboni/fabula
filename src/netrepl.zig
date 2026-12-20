@@ -15,12 +15,10 @@
 //   prompt] where RESULT = captured print output + the pretty-printed
 //   value (that merge is what makes `(doc ...)` reach Conjure).
 //
-// Implemented over raw Linux syscalls: std networking moved behind the
-// std.Io surface, which the engine does not carry; Linux is the primary
-// platform (architecture.md) and web gets the WebSocket bridge in step
-// 9. Builds without the server code entirely when features.netrepl is
-// off (game releases; the engine repo builds are dev builds).
+// The server is omitted when features.netrepl is off.
 const std = @import("std");
+const builtin = @import("builtin");
+const libc = std.c;
 const j = @import("janet_h.zig");
 const eng = @import("engine.zig");
 
@@ -28,17 +26,15 @@ const eng = @import("engine.zig");
 // binds with zero config.
 pub const default_port: u16 = 9365;
 
-const is_web = @import("builtin").cpu.arch.isWasm();
+const is_web = builtin.cpu.arch.isWasm();
+const is_macos = builtin.os.tag == .macos;
 
 // Off the 9365 default: a stray listener there (stale crashed test
 // binary, human's own server) must fail these tests loudly, not skip
 // them silently.
 const test_port: u16 = 9366;
 
-pub const Server = if (is_web) WasmServer else LinuxServer;
-
-// Wasm carries only this stub: engine boot starts the server on native
-// alone, so the Linux code below is never analyzed there.
+pub const Server = if (is_web) WasmServer else NativeServer;
 pub const WasmServer = struct {
     pub const Error = error{Unsupported};
 
@@ -49,22 +45,38 @@ pub const WasmServer = struct {
     pub fn poll(_: *WasmServer, _: anytype) void {}
 };
 
-pub const LinuxServer = struct {
-    const linux = std.os.linux;
-    const Self = @This();
+fn configureSocket(fd: libc.fd_t) !void {
+    const flags = libc.fcntl(fd, libc.F.GETFL);
+    const nonblock: c_int = @bitCast(libc.O{ .NONBLOCK = true });
+    if (flags < 0 or libc.fcntl(fd, libc.F.SETFL, flags | nonblock) < 0) return error.SocketFailed;
+    if (libc.fcntl(fd, libc.F.SETFD, @as(c_int, libc.FD_CLOEXEC)) < 0) return error.SocketFailed;
+    if (is_macos and libc.setsockopt(fd, libc.SOL.SOCKET, libc.SO.NOSIGPIPE, &@as(c_int, 1), @sizeOf(c_int)) < 0)
+        return error.SocketFailed;
+}
 
-    const sockaddr_in = extern struct {
-        family: u16 = linux.AF.INET,
-        port: u16,
-        addr: u32,
-        zero: [8]u8 = @splat(0),
+fn openTcpSocket() !libc.fd_t {
+    const fd = libc.socket(libc.AF.INET, libc.SOCK.STREAM, libc.IPPROTO.TCP);
+    if (fd < 0) return error.SocketFailed;
+    errdefer _ = libc.close(fd);
+    try configureSocket(fd);
+    return fd;
+}
+
+fn loopback(port: u16) libc.sockaddr.in {
+    return .{
+        .port = std.mem.nativeToBig(u16, port),
+        .addr = std.mem.nativeToBig(u32, 0x7f000001),
     };
+}
+
+const NativeServer = struct {
+    const Self = @This();
 
     // Guard against corrupt length prefixes from foreign clients.
     const max_frame: usize = 8 * 1024 * 1024;
 
     pub const Conn = struct {
-        fd: i32,
+        fd: libc.fd_t,
         buf: std.ArrayListUnmanaged(u8) = .empty,
         output: std.ArrayListUnmanaged(u8) = .empty,
         read_closed: bool = false,
@@ -79,37 +91,30 @@ pub const LinuxServer = struct {
         named: bool = false,
 
         fn deinit(self: *Conn, allocator: std.mem.Allocator) void {
-            _ = linux.close(self.fd);
+            _ = std.c.close(self.fd);
             self.buf.deinit(allocator);
             self.output.deinit(allocator);
         }
     };
 
     alloc: std.mem.Allocator,
-    fd: i32,
+    fd: libc.fd_t,
     conns: std.ArrayListUnmanaged(Conn) = .empty,
 
-    fn errOf(rc: usize) bool {
-        return @as(isize, @bitCast(rc)) < 0;
-    }
-
     pub fn start(alloc: std.mem.Allocator, port: u16) !Self {
-        const fd_result = linux.socket(linux.AF.INET, linux.SOCK.STREAM | linux.SOCK.NONBLOCK, linux.IPPROTO.TCP);
-        if (errOf(fd_result)) return error.SocketFailed;
-        const fd: i32 = @intCast(fd_result);
-        errdefer _ = linux.close(fd);
-        // Rebind while old connections sit in TIME_WAIT.
-        _ = linux.setsockopt(fd, linux.SOL.SOCKET, linux.SO.REUSEADDR, @ptrCast(&@as(c_int, 1)), 4);
-        const sa = sockaddr_in{ .port = @byteSwap(port), .addr = 0x0100007f };
-        if (errOf(linux.bind(fd, @ptrCast(&sa), @sizeOf(sockaddr_in)))) return error.BindFailed;
-        if (errOf(linux.listen(fd, 8))) return error.ListenFailed;
+        const fd = try openTcpSocket();
+        errdefer _ = libc.close(fd);
+        _ = libc.setsockopt(fd, libc.SOL.SOCKET, libc.SO.REUSEADDR, &@as(c_int, 1), @sizeOf(c_int));
+        const sa = loopback(port);
+        if (libc.bind(fd, @ptrCast(&sa), @sizeOf(libc.sockaddr.in)) < 0) return error.BindFailed;
+        if (libc.listen(fd, 8) < 0) return error.ListenFailed;
         return .{ .alloc = alloc, .fd = fd };
     }
 
     pub fn deinit(self: *Self) void {
         for (self.conns.items) |*c| c.deinit(self.alloc);
         self.conns.deinit(self.alloc);
-        _ = linux.close(self.fd);
+        _ = libc.close(self.fd);
     }
 
     // One per-frame poll: accept, drain readable bytes, process
@@ -139,15 +144,15 @@ pub const LinuxServer = struct {
     fn read(self: *Self, c: *Conn) void {
         var chunk: [4096]u8 = undefined;
         while (true) {
-            const rc = linux.read(c.fd, &chunk, chunk.len);
-            switch (linux.errno(rc)) {
+            const rc = std.c.read(c.fd, &chunk, chunk.len);
+            switch (std.c.errno(rc)) {
                 .INTR => continue,
                 .AGAIN => return,
                 .SUCCESS => {
                     if (rc == 0) {
                         c.read_closed = true;
                     } else {
-                        c.buf.appendSlice(self.alloc, chunk[0..rc]) catch {
+                        c.buf.appendSlice(self.alloc, chunk[0..@intCast(rc)]) catch {
                             c.failed = true;
                         };
                     }
@@ -180,11 +185,15 @@ pub const LinuxServer = struct {
 
     fn accept(self: *Self) void {
         while (true) {
-            const rc = linux.accept4(self.fd, null, null, linux.SOCK.NONBLOCK);
-            if (@as(isize, @bitCast(rc)) < 0) return;
-
-            self.conns.append(self.alloc, .{ .fd = @intCast(rc) }) catch {
-                _ = linux.close(@intCast(rc));
+            const fd = libc.accept(self.fd, null, null);
+            if (libc.errno(fd) == .INTR) continue;
+            if (fd < 0) return;
+            configureSocket(fd) catch {
+                _ = libc.close(fd);
+                return;
+            };
+            self.conns.append(self.alloc, .{ .fd = fd }) catch {
+                _ = libc.close(fd);
                 return;
             };
         }
@@ -423,13 +432,14 @@ pub const LinuxServer = struct {
         var sent: usize = 0;
         while (sent < c.output.items.len) {
             const bytes = c.output.items[sent..];
-            const rc = linux.sendto(c.fd, bytes.ptr, bytes.len, linux.MSG.NOSIGNAL, null, 0);
-            switch (linux.errno(rc)) {
+            const flags = if (is_macos) 0 else std.c.MSG.NOSIGNAL;
+            const rc = std.c.send(c.fd, bytes.ptr, bytes.len, flags);
+            switch (std.c.errno(rc)) {
                 .INTR => continue,
                 .AGAIN => break,
                 .SUCCESS => {
                     if (rc == 0) break;
-                    sent += rc;
+                    sent += @intCast(rc);
                 },
                 else => {
                     c.failed = true;
@@ -443,12 +453,13 @@ pub const LinuxServer = struct {
 
 test "netrepl keeps pending replies across nonblocking writes" {
     if (is_web) return error.SkipZigTest;
-    const linux = LinuxServer.linux;
-    var fds: [2]i32 = undefined;
-    try std.testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.socketpair(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.NONBLOCK, 0, &fds)));
-    defer _ = linux.close(fds[1]);
-    var conn: LinuxServer.Conn = .{ .fd = fds[0] };
+    var fds: [2]libc.fd_t = undefined;
+    try std.testing.expectEqual(libc.E.SUCCESS, libc.errno(libc.socketpair(libc.AF.UNIX, libc.SOCK.STREAM, 0, &fds)));
+    defer _ = libc.close(fds[1]);
+    var conn: NativeServer.Conn = .{ .fd = fds[0] };
     defer conn.deinit(std.testing.allocator);
+    try configureSocket(fds[0]);
+    try configureSocket(fds[1]);
     const line = "A reply stays in order across writes.\n";
     const reply = comptime blk: {
         @setEvalBranchQuota(20000);
@@ -457,18 +468,19 @@ test "netrepl keeps pending replies across nonblocking writes" {
         break :blk buf;
     };
     const send_buffer: c_int = 4096;
-    try std.testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.setsockopt(fds[0], linux.SOL.SOCKET, linux.SO.SNDBUF, @ptrCast(&send_buffer), @sizeOf(c_int))));
+    try std.testing.expectEqual(libc.E.SUCCESS, libc.errno(libc.setsockopt(fds[0], libc.SOL.SOCKET, libc.SO.SNDBUF, &send_buffer, @sizeOf(c_int))));
     try conn.output.appendSlice(std.testing.allocator, reply[0..]);
-    LinuxServer.flush(&conn);
+    NativeServer.flush(&conn);
     try std.testing.expect(conn.output.items.len > 0);
     var received: usize = 0;
     var buf: [8192]u8 = undefined;
     while (received < reply.len) {
-        const n = linux.read(fds[1], &buf, buf.len);
-        try std.testing.expect(linux.errno(n) == .SUCCESS and n > 0);
+        const rc = libc.read(fds[1], &buf, buf.len);
+        try std.testing.expect(rc > 0);
+        const n: usize = @intCast(rc);
         try std.testing.expectEqualSlices(u8, reply[received..][0..n], buf[0..n]);
         received += n;
-        LinuxServer.flush(&conn);
+        NativeServer.flush(&conn);
     }
     try std.testing.expectEqual(@as(usize, 0), conn.output.items.len);
 }
@@ -477,78 +489,61 @@ test "netrepl line round-trip: connect, eval, error, result" {
     if (is_web) return error.SkipZigTest;
     const engine = try eng.Engine.boot(.{ .repl_port = test_port });
     defer engine.shutdown();
-    const srv = engine.repl orelse return error.SkipZigTest;
-    const linux = LinuxServer.linux;
+    const srv = engine.repl orelse return error.TestUnexpectedResult;
 
-    const cfd = connectDefault();
-    try std.testing.expect(cfd >= 0);
+    const cfd = try connectDefault();
+    defer _ = libc.close(cfd);
 
     var buf: [256]u8 = undefined;
     var got: usize = 0;
 
     // Result path.
-    _ = linux.write(cfd, "(+ 40 2)\n".ptr, 9);
+    try std.testing.expectEqual(@as(isize, 9), libc.write(cfd, "(+ 40 2)\n".ptr, 9));
     var polls: usize = 0;
     while (got == 0 and polls < 2_000) : (polls += 1) {
         srv.poll(engine);
-        const rc = linux.read(cfd, &buf, buf.len);
-        if (@as(isize, @bitCast(rc)) > 0) got = @intCast(rc);
+        const rc = libc.read(cfd, &buf, buf.len);
+        if (rc > 0) got = @intCast(rc);
     }
     try std.testing.expect(got > 0);
     try std.testing.expect(buf[0] == '=');
     try std.testing.expect(std.mem.indexOf(u8, buf[0..got], "42") != null);
 
     // Error path: E + the captured message.
-    _ = linux.write(cfd, "(error \"replboom\")\n".ptr, 19);
+    try std.testing.expectEqual(@as(isize, 19), libc.write(cfd, "(error \"replboom\")\n".ptr, 19));
     got = 0;
     polls = 0;
     while (got == 0 and polls < 2_000) : (polls += 1) {
         srv.poll(engine);
-        const rc = linux.read(cfd, &buf, buf.len);
-        if (@as(isize, @bitCast(rc)) > 0) got = @intCast(rc);
+        const rc = libc.read(cfd, &buf, buf.len);
+        if (rc > 0) got = @intCast(rc);
     }
     try std.testing.expect(got > 0);
     try std.testing.expect(buf[0] == 'E');
     try std.testing.expect(std.mem.indexOf(u8, buf[0..got], "replboom") != null);
 
     // The connection stays usable across replies.
-    _ = linux.write(cfd, "(+ 1 1)\n".ptr, 8);
+    try std.testing.expectEqual(@as(isize, 8), libc.write(cfd, "(+ 1 1)\n".ptr, 8));
     got = 0;
     polls = 0;
     while (got == 0 and polls < 2_000) : (polls += 1) {
         srv.poll(engine);
-        const rc = linux.read(cfd, &buf, buf.len);
-        if (@as(isize, @bitCast(rc)) > 0) got = @intCast(rc);
+        const rc = libc.read(cfd, &buf, buf.len);
+        if (rc > 0) got = @intCast(rc);
     }
     try std.testing.expect(got > 0);
     try std.testing.expect(std.mem.indexOf(u8, buf[0..got], "2") != null);
-    _ = linux.close(cfd);
 }
 
-const linux_sys = LinuxServer.linux;
-
-extern "c" fn nanosleep(req: *const timespec, rem: *timespec) c_int;
-const timespec = struct { tv_sec: i64, tv_nsec: i64 };
-
-fn connectDefault() i32 {
-    return connectPort(test_port);
-}
-
-fn connectPort(port2: u16) i32 {
-    // Non-blocking client: the poll/read loops below are bounded, and a
-    // blocking read here would stall the test runner once it catches up
-    // with the server.
-    const cfd: i32 = @intCast(linux_sys.socket(linux_sys.AF.INET, linux_sys.SOCK.STREAM | linux_sys.SOCK.NONBLOCK, linux_sys.IPPROTO.TCP));
-    // TCP_NODELAY (real clients like libuv set it): back-to-back small
-    // writes otherwise stall in Nagle until the delayed ACK fires.
-    const on: c_int = 1;
-    _ = linux_sys.setsockopt(cfd, linux_sys.IPPROTO.TCP, 1, @ptrCast(&on), 4);
-    const sa = LinuxServer.sockaddr_in{
-        .port = @byteSwap(port2),
-        .addr = 0x0100007f, // 127.0.0.1 network byte order
-    };
-    _ = linux_sys.connect(cfd, @ptrCast(&sa), @sizeOf(LinuxServer.sockaddr_in));
-    return cfd;
+fn connectDefault() !libc.fd_t {
+    const fd = libc.socket(libc.AF.INET, libc.SOCK.STREAM, libc.IPPROTO.TCP);
+    if (fd < 0) return error.SocketFailed;
+    errdefer _ = libc.close(fd);
+    const sa = loopback(test_port);
+    if (libc.connect(fd, @ptrCast(&sa), @sizeOf(libc.sockaddr.in)) < 0) return error.ConnectFailed;
+    try configureSocket(fd);
+    _ = libc.setsockopt(fd, libc.IPPROTO.TCP, libc.TCP.NODELAY, &@as(c_int, 1), @sizeOf(c_int));
+    return fd;
 }
 
 // Conjure client emulation over the spork framing: the same frames in
@@ -556,22 +551,22 @@ fn connectPort(port2: u16) i32 {
 // FIFO slot-pops as fnl/conjure/remote/netrepl.fnl (a chunk pops the
 // oldest slot; the eval's callback is the 4th slot of each cycle).
 const Conjure = struct {
-    fd: i32,
+    fd: libc.fd_t,
     alloc: std.mem.Allocator,
     queue: std.ArrayListUnmanaged(bool) = .empty,
     pending: std.ArrayListUnmanaged(u8) = .empty,
     // The chunk the eval callback last saw (what Conjure displays).
     last_cb: std.ArrayListUnmanaged(u8) = .empty,
 
-    fn sendFrame(fd: i32, payload: []const u8) void {
+    fn sendFrame(fd: libc.fd_t, payload: []const u8) void {
         var header: [4]u8 = .{
             @truncate(payload.len),
             @truncate(payload.len >> 8),
             @truncate(payload.len >> 16),
             @truncate(payload.len >> 24),
         };
-        _ = linux_sys.write(fd, &header, 4);
-        _ = linux_sys.write(fd, payload.ptr, payload.len);
+        _ = libc.write(fd, &header, 4);
+        _ = libc.write(fd, payload.ptr, payload.len);
     }
 
     // remote/netrepl.fnl send + queue bookkeeping.
@@ -608,17 +603,17 @@ const Conjure = struct {
         var polls: usize = 0;
         while (polls < 200) : (polls += 1) {
             srv.poll(e);
-            const rc = linux_sys.read(self.fd, &chunk, chunk.len);
+            const rc = libc.read(self.fd, &chunk, chunk.len);
             if (rc == 0) break; // peer closed
-            const sc: isize = @bitCast(rc);
-            if (sc == -11) {
-                // 1 ms breather; the loop's 200 polls budget ~200 ms.
-                const req: timespec = .{ .tv_sec = 0, .tv_nsec = 1_000_000 };
-                var rem: timespec = undefined;
-                _ = nanosleep(&req, &rem);
-                continue;
+            switch (libc.errno(rc)) {
+                .INTR => continue,
+                .AGAIN => {
+                    _ = libc.nanosleep(&.{ .sec = 0, .nsec = std.time.ns_per_ms }, null);
+                    continue;
+                },
+                .SUCCESS => try self.pending.appendSlice(alloc, chunk[0..@intCast(rc)]),
+                else => return error.ReadFailed,
             }
-            try self.pending.appendSlice(alloc, chunk[0..rc]);
             // Decode frames (transport decode); complete frames drain
             // from the front, the remainder stays for the next pump.
             while (self.pending.items.len >= 4) {
@@ -646,13 +641,12 @@ test "netrepl framed round-trip speaks Conjure's spork protocol" {
     if (is_web) return error.SkipZigTest;
     const engine = try eng.Engine.boot(.{ .repl_port = test_port });
     defer engine.shutdown();
-    const srv = engine.repl orelse return error.SkipZigTest;
+    const srv = engine.repl orelse return error.TestUnexpectedResult;
     const alloc = std.testing.allocator;
-    const linux = linux_sys;
 
-    var conj = Conjure{ .fd = connectDefault(), .alloc = alloc };
+    var conj = Conjure{ .fd = try connectDefault(), .alloc = alloc };
     defer {
-        _ = linux.close(conj.fd);
+        _ = libc.close(conj.fd);
         conj.queue.deinit(alloc);
         conj.pending.deinit(alloc);
         conj.last_cb.deinit(alloc);

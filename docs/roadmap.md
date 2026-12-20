@@ -489,10 +489,10 @@ If possible always improve robot-arena with new features
 
 - [x] Bump everything to zig 0.17 (2026-12-18; Zig 0.17.1 on `PATH`, no
       vendored compiler in `tools/`)
-- Native platform support beyond Linux. Web stays the everywhere
-  target. Guarantee native mac next (raylib platform wiring, framework
-  linkage, and a hardware gate session per the usual method). Windows eventually, explicitly harder and more optional
-  (same shape, Apple is ahead of it).
+- [x] Native macOS support (2026-12-20): GLFW/Cocoa and Apple SDK
+      framework linkage, with the Janet input demo verified on Apple
+      Silicon. Web stays the everywhere target.
+- [ ] Native Windows support (optional).
 - Jolt version bumps as own sessions, gated by ABI drift tests
 - Consider vendors as forks and import as normal zig libs
 - SharedArrayBuffer threading on web (currently deferred)

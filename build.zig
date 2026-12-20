@@ -30,7 +30,14 @@ const raylib_sources = [_][]const u8{
     "src/rtextures.c",
     "src/rtext.c",
     "src/raudio.c",
-    "src/rglfw.c",
+};
+
+const raylib_flags = [_][]const u8{
+    "-std=c99",
+    "-fno-strict-aliasing",
+    "-DPLATFORM_DESKTOP",
+    "-DPLATFORM_DESKTOP_GLFW",
+    "-DGRAPHICS_API_OPENGL_33",
 };
 
 // GLFW's X11 build needs headers the host dev packages may not provide;
@@ -50,38 +57,38 @@ pub fn addRaylib(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.
     module.link_libc = true;
     module.addIncludePath(b.path("vendor/raylib/src"));
     module.addIncludePath(b.path("vendor/raylib/src/external/glfw/include"));
-    module.addIncludePath(b.path("vendor/x11-compat"));
-    module.addSystemIncludePath(b.path("vendor/x11-headers"));
-    module.addCSourceFiles(.{
-        .root = b.path("vendor/raylib"),
-        .files = &raylib_sources,
-        .flags = &.{
-            "-std=c99",
-            "-fno-strict-aliasing",
-            "-DPLATFORM_DESKTOP",
-            "-DPLATFORM_DESKTOP_GLFW",
-            "-DGRAPHICS_API_OPENGL_33",
-            "-D_GLFW_X11",
-            "-D_FORTIFY_SOURCE=0",
+    const glfw = b.path("vendor/raylib/src/rglfw.c");
+    switch (target.result.os.tag) {
+        .linux => {
+            const flags = raylib_flags ++ [_][]const u8{ "-D_GLFW_X11", "-D_FORTIFY_SOURCE=0" };
+            module.addIncludePath(b.path("vendor/x11-compat"));
+            module.addSystemIncludePath(b.path("vendor/x11-headers"));
+            module.addCSourceFiles(.{ .root = b.path("vendor/raylib"), .files = &raylib_sources, .flags = &flags });
+            module.addCSourceFile(.{ .file = glfw, .flags = &flags });
+            for ([_][]const u8{ "GL", "X11", "m", "pthread", "dl" }) |name| module.linkSystemLibrary(name, .{});
         },
-    });
-    // Same set raylib's Makefile links on Linux desktop. The pinned
-    // glibc target suppresses Zig's implicit host library paths, so
-    // name them via addHostLibPath.
-    module.linkSystemLibrary("GL", .{});
-    module.linkSystemLibrary("X11", .{});
-    module.linkSystemLibrary("m", .{});
-    module.linkSystemLibrary("pthread", .{});
-    module.linkSystemLibrary("dl", .{});
-    addHostLibPath(module, target);
+        .macos => {
+            module.addCSourceFiles(.{ .root = b.path("vendor/raylib"), .files = &raylib_sources, .flags = &raylib_flags });
+            module.addCSourceFile(.{ .file = b.path("src/rglfw_macos.m"), .flags = &raylib_flags });
+            for ([_][]const u8{ "OpenGL", "Cocoa", "IOKit", "CoreAudio", "CoreVideo", "QuartzCore" }) |name| module.linkFramework(name, .{});
+        },
+        else => @panic("Fabula native builds support Linux and macOS"),
+    }
+    addNativeLinkPaths(module, target);
     return lib;
 }
 
-// Explicit library paths for the pinned-glibc native target. Also adds
-// the distribution multiarch dir (Debian/Ubuntu), which /usr/lib alone
-// misses; skipped when absent (e.g. Arch puts everything in /usr/lib).
-fn addHostLibPath(module: *std.Build.Module, target: std.Build.ResolvedTarget) void {
+fn addNativeLinkPaths(module: *std.Build.Module, target: std.Build.ResolvedTarget) void {
     const b = module.owner;
+    if (target.result.os.tag == .macos) {
+        const sdk = std.zig.system.darwin.getSdk(b.allocator, b.graph.io, &target.result) orelse
+            @panic("macOS SDK not found; install the Xcode Command Line Tools with xcode-select --install");
+        module.addSystemIncludePath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "usr/include" }) });
+        module.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "usr/lib" }) });
+        module.addSystemFrameworkPath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "System/Library/Frameworks" }) });
+        return;
+    }
+    // Pinned glibc needs explicit paths, including multiarch on Debian/Ubuntu.
     module.addLibraryPath(.{ .cwd_relative = "/usr/lib" });
     const extra_dirs = if (target.result.cpu.arch == .aarch64)
         [_][]const u8{ "/usr/lib/aarch64-linux-gnu", "/lib/aarch64-linux-gnu" }
@@ -204,7 +211,7 @@ pub fn build(b: *std.Build) void {
     triangle_mod.addImport("raylib_h", raylib_h_mod);
     triangle_mod.linkLibrary(raylib_lib);
     // The system library path must also be set on linkers pulling the libs.
-    addHostLibPath(triangle_mod, target);
+    addNativeLinkPaths(triangle_mod, target);
     const triangle_exe = b.addExecutable(.{
         .name = "fabula-triangle",
         .root_module = triangle_mod,
@@ -228,7 +235,7 @@ pub fn build(b: *std.Build) void {
         },
     });
     host_mod.linkLibrary(raylib_lib);
-    addHostLibPath(host_mod, target);
+    addNativeLinkPaths(host_mod, target);
 
     // Native example executables share one launcher: the example
     // modules compile host + engine once instead of once per demo.

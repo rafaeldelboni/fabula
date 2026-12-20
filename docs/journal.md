@@ -3472,3 +3472,30 @@ Agents read this first; the latest entry is the current truth.
   Light grid floor (tinted `[0.30 0.45 0.50]`) and Light checker pillars
   (tinted `[0.50 0.65 0.72]`) so the crisp green floor and high-contrast
   dark grid lines no longer strain the eyes or alias on the pillars.
+
+- 2026-12-20 — Native macOS support. Build the vendored GLFW amalgamation
+  as Objective-C for Cocoa and link the Apple SDK frameworks used by
+  raylib. Linux keeps its X11 backend. Native netrepl uses non-blocking
+  libc sockets with per-platform SIGPIPE suppression; the wire protocols
+  and loopback binding are unchanged. The watcher uses Zig's Darwin `stat`
+  and Linux `statx` declarations instead of assuming a glibc struct layout;
+  wasm keeps the Emscripten layout. The web example builder now works
+  with macOS's system Bash. No dependency or
+  Janet protocol changes. Added a macOS PR job for tests and the safe build.
+  Gates: `scripts/check` with system Bash (including the wasm example
+  builds and web-guard), 155 engine tests, input-demo and Robot Arena
+  screenshots on Apple Silicon, input-demo REPL round-trip, and a starter
+  game run using a local Fabula dependency. The x86_64 macOS safe build
+  linked; macOS runtime was only verified on Apple Silicon. On Ubuntu
+  24.04 arm64 in OrbStack, all 328 tests passed (including vendor suites),
+  the safe build linked, and input-demo rendered under Xvfb.
+  PR #46 follow-up: a temporary raylib fullscreen probe measured
+  ReleaseSafe on an Apple M2 Pro at 1920x1200, with no player input.
+  Over 10 seconds after a 3-second warmup, Robot Arena and Feles Tales
+  Level 1 averaged 55.5 and 54.5 FPS with the default 60 FPS cap, or
+  351.1 and 1108.7 loop frames/s with the cap disabled. Screenshots
+  are in the PR; the probe is not part of the engine.
+  The template's Release section now lists Linux, macOS, and WebAssembly
+  commands and explains which native tools and libraries each needs.
+  Verified the starter's Apple Silicon, Intel macOS, and WebAssembly
+  release builds against the local engine.

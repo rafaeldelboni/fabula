@@ -60,10 +60,38 @@ data to a string before saving:
 
 Use `-Dnetrepl=false` to disable hot reload and the native REPL.
 
+### Linux and macOS
+
+Install the [native build requirements](https://github.com/rafaeldelboni/fabula#setup)
+for your platform and run:
+
 ```sh
 zig build -Doptimize=safe -Dnetrepl=false
+```
+
+The executable is `zig-out/bin/my-game`. Run it from the game directory
+so it can find `scripts/` and `assets/`.
+
+Zig's `-Dtarget` selects the OS and CPU. Use `x86_64-linux-gnu` or
+`aarch64-linux-gnu` for Linux, and `aarch64-macos` (Apple Silicon) or
+`x86_64-macos` (Intel) for macOS. For example, on a Mac with the Apple SDK:
+
+```sh
+zig build -Dtarget=x86_64-macos -Doptimize=safe -Dnetrepl=false --prefix zig-out/macos-intel
+```
+
+The native build still needs the target's system libraries: OpenGL and
+X11 for Linux, and the Apple SDK for macOS. Use a Linux machine or a
+Linux VM or container for Linux builds, and a Mac for macOS builds.
+
+### WebAssembly
+
+On Linux or macOS, build the web bundle with Emscripten:
+
+```sh
+zig build install-tools
 zig build -Dnetrepl=false wasm
 ```
 
-Web builds default to `safe`. Use
-`zig build -Doptimize=small -Dnetrepl=false wasm` for a smaller bundle.
+Serve the files in `zig-out/web` together. Web builds default to `safe`.
+Use `zig build -Doptimize=small -Dnetrepl=false wasm` for a smaller bundle.

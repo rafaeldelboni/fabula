@@ -29,7 +29,7 @@ example shadowmap "Shadowmap" "Directional shadows with a moving light and an an
     --preload-file assets/examples/robot.glb@/robot.glb -sSTACK_SIZE=8388608
 example time-demo "Time Demo" "One time scale slows or pauses scripts, physics, nav agents, and animation together" 0 phys-nav \
     --preload-file assets/examples/robot.glb@/assets/examples/robot.glb -sSTACK_SIZE=8388608
-example triangle "Triangle" "A raylib triangle using OpenGL 3.3 on Linux and WebGL2 on the web" 1 triangle
+example triangle "Triangle" "A raylib triangle using desktop OpenGL and WebGL2 on the web" 1 triangle
 example ui-demo "UI Demo" "TTF fonts, wrapped text, sprites, 2D shapes and splines, world markers, and char input" 0 script \
     --preload-file examples/ui-demo/assets@/examples/ui-demo/assets \
     --preload-file assets/ui@/assets/ui

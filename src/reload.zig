@@ -233,34 +233,8 @@ fn watcherOn() bool {
 }
 
 // File mtime through the libc seam, like fbl.readFile's (std.Io
-// needs an io instance the engine does not carry). Only st_mtim is
-// read; two layouts comptime-switched by platform (both probed with
-// offsetof, not derived by hand):
-// - native: glibc x86_64/aarch64 struct stat (bits/stat.h, 64-bit
-//   fields)
-// - wasm: Emscripten/musl struct stat, sizeof 96 (dev 0, mode 4,
-//   nlink 8, uid 12, gid 16, rdev 20, size 24, blksize 32, blocks 36,
-//   atim 40, mtim 56, ctim 72, ino 88)
-// Referenced solely under watcherOn; -Dnetrepl=false native builds
-// never analyze it.
-const GlibcStat = extern struct {
-    dev: u64,
-    ino: u64,
-    nlink: u64,
-    mode: u32,
-    uid: u32,
-    gid: u32,
-    pad0: u32,
-    rdev: u64,
-    size: i64,
-    blksize: i64,
-    blocks: i64,
-    atim: i64,
-    atim_ns: i64,
-    mtim: i64,
-    mtim_ns: i64,
-    reserved: [4]i64,
-};
+// needs an io instance the engine does not carry). Native uses Zig's
+// libc declarations; the freestanding build needs the Emscripten layout.
 
 const WasmStat = extern struct {
     dev: u32,
@@ -281,21 +255,23 @@ const WasmStat = extern struct {
     ino: u64,
 };
 
-// One `stat` symbol for both libc variants (emcc's musl provides it
-// over the virtual FS, same as fopen in fbl.readFile).
-extern fn stat(path: [*:0]const u8, buf: *if (@import("builtin").cpu.arch.isWasm()) WasmStat else GlibcStat) c_int;
-
-const StatBuf = if (@import("builtin").cpu.arch.isWasm()) WasmStat else GlibcStat;
+extern fn stat(path: [*:0]const u8, buf: *WasmStat) c_int;
 
 fn statMtime(path: [*:0]const u8) ?i64 {
-    var st: StatBuf = std.mem.zeroes(StatBuf);
-    if (stat(path, &st) != 0) return null;
     if (@import("builtin").cpu.arch.isWasm()) {
-        const w: *const WasmStat = @ptrCast(&st);
-        return w.mtim_sec *% 1_000_000_000 +% w.mtim_nsec;
+        var st: WasmStat = undefined;
+        if (stat(path, &st) != 0) return null;
+        return st.mtim_sec *% 1_000_000_000 +% st.mtim_nsec;
     }
-    const g: *const GlibcStat = @ptrCast(&st);
-    return g.mtim *% 1_000_000_000 +% g.mtim_ns;
+    if (@import("builtin").os.tag == .linux) {
+        var st: std.os.linux.Statx = undefined;
+        if (std.c.statx(std.c.AT.FDCWD, path, 0, .{ .MTIME = true }, &st) != 0 or !st.mask.MTIME) return null;
+        return st.mtime.sec *% 1_000_000_000 +% st.mtime.nsec;
+    }
+    var st: std.c.Stat = undefined;
+    if (std.c.stat(path, &st) != 0) return null;
+    const mtime = st.mtime();
+    return @as(i64, mtime.sec) *% 1_000_000_000 +% @as(i64, mtime.nsec);
 }
 
 test "statMtime reads the fixture" {

@@ -44,10 +44,11 @@ See the [scripting guide](scripting.md) for that workflow.
 
 ## Renderer
 
-Fabula uses **raylib 6.2** for OpenGL 3.3 on Linux and links it with
-**Emscripten** for WebGL2 in the browser. Janet game code uses the Fabula
-rendering API, which keeps raylib calls inside the engine. The
-[triangle example](../examples/triangle/) verifies both targets.
+Fabula uses **raylib 6.2** with the OpenGL 3.3 backend on Linux (GLFW/X11)
+and macOS (GLFW/Cocoa), and links it with **Emscripten** for WebGL2 in the
+browser. Janet game code uses the Fabula rendering API, which keeps
+raylib calls inside the engine. The [triangle example](../examples/triangle/)
+verifies the renderer on native and web targets.
 
 ## Platforms
 
@@ -56,8 +57,10 @@ rendering API, which keeps raylib calls inside the engine. The
   bundled via Emscripten file system. COOP/COEP only if
   SharedArrayBuffer/threads ever adopted. Web renderer is WebGL2
   (Emscripten), no WebGPU dependency.
-- Native (dev loop): builds and runs on Linux today. The roadmap
-  lists macOS as the next target and Windows as a possible later target.
+- Native (dev loop): builds and runs on Linux and macOS. macOS uses
+  the Apple SDK from Xcode or the Command Line Tools. Both native targets
+  support script hot reload and the localhost netrepl. Windows remains
+  a possible later target.
 - The shared host in `src/host.zig` runs the browser loop with
   `requestAnimationFrame`. The [example builder](../scripts/wasm-compile-examples)
   and [game builder](../scripts/wasm-build) both run `scripts/web-guard`

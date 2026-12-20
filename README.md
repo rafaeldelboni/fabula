@@ -10,10 +10,14 @@ this repository was generated with AI. I explain why in the
 
 ## Setup
 
-Install Zig 0.17.1 on your `PATH` and the system libraries used by the
-[native CI build](.github/workflows/pr.yaml). Run `tools/install.sh` to
-install Emscripten (x86-64 Linux), then `scripts/check` to verify the
-tests and the native and web builds.
+Install Zig 0.17.1 on your `PATH`.
+
+- **Linux:** Install the OpenGL and X11 development libraries listed in
+  the [native CI build](.github/workflows/pr.yaml).
+- **macOS:** Run `xcode-select --install` to install the Xcode Command Line Tools.
+
+For web builds, run `tools/install.sh` to install Emscripten. Run
+`scripts/check` to test the engine and check the native and web builds.
 
 ## Start a game
 
@@ -73,7 +77,7 @@ Janet examples include a network REPL and hot reload.
 | [Shadow Boxes](https://rafaeldelboni.github.io/fabula/examples/fabula-shadow-boxes.html) | `run-shadow-boxes` | A spotlight casts shadows in a room lit from Janet |
 | [Shadowmap](https://rafaeldelboni.github.io/fabula/examples/fabula-shadowmap.html) | `run-shadowmap` | Directional shadows with a moving light and an animated robot |
 | [Time Demo](https://rafaeldelboni.github.io/fabula/examples/fabula-time-demo.html) | `run-time-demo` | One time scale slows or pauses scripts, physics, nav agents, and animation together |
-| [Triangle](https://rafaeldelboni.github.io/fabula/examples/fabula-triangle.html) | `run-triangle` | A raylib triangle using OpenGL 3.3 on Linux and WebGL2 on the web |
+| [Triangle](https://rafaeldelboni.github.io/fabula/examples/fabula-triangle.html) | `run-triangle` | A raylib triangle using desktop OpenGL and WebGL2 on the web |
 | [UI Demo](https://rafaeldelboni.github.io/fabula/examples/fabula-ui-demo.html) | `run-ui-demo` | TTF fonts, wrapped text, sprites, 2D shapes and splines, world markers, and char input |
 <!-- examples:end -->
 

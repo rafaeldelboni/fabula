@@ -85,6 +85,18 @@ jobs:
           path: .zig-cache
           key: zig-native-${{ runner.os }}-v1-${{ github.run_id }}
 
+  macos:
+    runs-on: macos-15
+    name: macOS native build and tests
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: mlugg/setup-zig@v2
+
+      - run: zig build test --summary all
+
+      - run: zig build -Doptimize=safe --summary all
+
   wasm:
     runs-on: ubuntu-latest
     name: Wasm build + binary budget

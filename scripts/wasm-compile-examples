@@ -48,17 +48,20 @@ selected() {
 
 # Shared host objects: compile only the feature profiles the selected
 # examples need, before the parallel bundle jobs.
-declare -A NEEDED_PROFILES=()
+NEEDED_PROFILES=()
 collect_example() {
-    local name=$1
-    shift 4
+    local name=$1 profile=$5 needed
     selected "$name" || return 0
-    [ "$1" = triangle ] || NEEDED_PROFILES+=(["$1"]=1)
+    [ "$profile" != triangle ] || return 0
+    for needed in "${NEEDED_PROFILES[@]}"; do
+        [ "$needed" != "$profile" ] || return 0
+    done
+    NEEDED_PROFILES+=("$profile")
 }
 example() { collect_example "$@"; }
 . ./scripts/web-bundles
 HOST_PIDS=()
-for profile in "${!NEEDED_PROFILES[@]}"; do
+for profile in "${NEEDED_PROFILES[@]}"; do
     case "$profile" in
         script) phys=0; nav=0 ;;
         phys) phys=1; nav=0 ;;

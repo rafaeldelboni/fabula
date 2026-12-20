@@ -160,7 +160,9 @@ pub fn doStringZ(env: [*c]j.JanetTable, src: [:0]const u8) Error!j.Janet {
 // Writes to the host stderr; std.debug.print is not linkable on the
 // wasm32-freestanding build, libc's stderr is (emcc/libc native).
 extern var stderr: ?*anyopaque;
+extern var __stderrp: ?*anyopaque;
 extern var stdout: ?*anyopaque;
+const stderr_stream = if (builtin.os.tag == .macos) &__stderrp else &stderr;
 extern fn fputs(s: [*:0]const u8, stream: ?*anyopaque) c_int;
 
 pub fn logError(what: []const u8, out: j.Janet) void {
@@ -169,7 +171,7 @@ pub fn logError(what: []const u8, out: j.Janet) void {
     var buf: [2048]u8 = undefined;
     const line = std.mem.printSentinel(&buf, "fabula: {s}: {s}\n", .{ what, s[0..@intCast(head.*.length)] }, 0) catch
         return;
-    _ = fputs(line.ptr, stderr);
+    _ = fputs(line.ptr, stderr_stream.*);
 }
 
 // Writes a pre-formatted, NUL-terminated line to the host stderr (plain
@@ -184,5 +186,5 @@ pub fn logLine(line: [:0]const u8) void {
         _ = fputs(line.ptr, stdout);
         return;
     }
-    _ = fputs(line.ptr, stderr);
+    _ = fputs(line.ptr, stderr_stream.*);
 }
