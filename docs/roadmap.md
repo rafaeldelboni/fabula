@@ -458,7 +458,7 @@ If possible always improve robot-arena with new features
       morph vertex updates; new `examples/animation-demo` (three robots on
       one handle with different clips/events/speed, crossfades, and the
       morph blob); details in docs/journal.md)
-- [ ] Physics gameplay hooks: contact and trigger events, sensors,
+- [x] Physics gameplay hooks: contact and trigger events, sensors,
       collision layers and filters, joints, shape casts, filtered
       raycasts, more shapes, body rotation setter.
 - [ ] Asset pipeline beyond glTF: Image and Texture handles, render
