@@ -23,10 +23,12 @@ NAME=""
 FEATURES=""
 OPTIMIZE=safe
 RELEASE=0
+STACK_SIZE=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --name) NAME="$2"; shift 2 ;;
         --features) FEATURES="$2"; shift 2 ;;
+        --stack-size) STACK_SIZE="$2"; shift 2 ;;
         --optimize)
             case "${2-}" in
                 debug|fast|safe|small|Debug|ReleaseFast|ReleaseSafe|ReleaseSmall) OPTIMIZE="$2"; shift 2 ;;
@@ -40,6 +42,12 @@ done
 if [ -z "$NAME" ]; then
     echo "wasm-build: --name <bundle-name> required" >&2
     exit 1
+fi
+if [ -n "$STACK_SIZE" ]; then
+    case "$STACK_SIZE" in
+        ''|*[!0-9]*) echo "wasm-build: --stack-size expects a byte count" >&2; exit 1 ;;
+    esac
+    export WEBB_STACK_SIZE="$STACK_SIZE"
 fi
 
 # Engine root: FABULA_DIR when set (vendors), else this script's own
@@ -114,7 +122,6 @@ webb_link "$NAME" 0 "$WEBB_TMP/$NAME.o" "$WEBB_TMP/janet.o" "${archives[@]}" \
     "$WEBB_TMP/rcore.o" "$WEBB_TMP/rshapes.o" "$WEBB_TMP/rtextures.o" "$WEBB_TMP/rtext.o" \
     "$WEBB_TMP/rmodels.o" "$WEBB_TMP/raudio.o" \
     "${PRELOADS[@]}" \
-    -sSTACK_SIZE=8388608 \
     "${extra_flags[@]}"
 
 # The shell's hot reload fetches /scripts/... next to the bundle; the

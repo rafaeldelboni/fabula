@@ -3563,3 +3563,16 @@ Agents read this first; the latest entry is the current truth.
   `scripts/check` green (fmt, engine + vendored tests, safe native
   build, all wasm example bundles, web guard) and
   `scripts/web/hotreload` green.
+- 2026-12-20 — Fixed the web physics-hooks runtime crash and removed the
+  scattered stack flags. The bundle used the default 64 KB Emscripten
+  stack, but a Jolt contact step needs about 69 KB, so the stack
+  underflowed. `scripts/web/build` now applies one shared 1 MB stack to
+  every wasm link (`WEBB_STACK_SIZE` overrides it), including the
+  downstream `scripts/wasm-build` path. Replaced the per-bundle 8 MB
+  flags in `scripts/web/bundles` and `scripts/wasm-build`; game builds
+  can override it with `wasm-build --stack-size=<bytes>`, forwarded by
+  the template's `-Dwasm-stack-size`. The template README and
+  `docs/architecture.md` list the wasm stack overflow errors (`index out
+  of bounds`, `memory access out of bounds`, `unreachable`) and how to
+  raise the stack. All 20 examples booted in headless Chromium with no
+  wasm traps.
