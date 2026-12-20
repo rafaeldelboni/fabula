@@ -2,7 +2,7 @@ const eng = @import("engine");
 const storage = eng.storage;
 
 // Browser storage adapter for fbl.storage on wasm: the JS library in
-// scripts/web-storage.js maps keys onto localStorage with a per-game
+// scripts/web/js/storage.js maps keys onto localStorage with a per-game
 // prefix and base64 byte values. Native builds leave the engine's file
 // backend in place.
 

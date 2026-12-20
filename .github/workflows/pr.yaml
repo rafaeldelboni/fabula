@@ -22,7 +22,7 @@ jobs:
 
       - run: zig fmt build.zig src/ --check
 
-      - run: scripts/example-index check
+      - run: scripts/site/example-index check
 
   test:
     name: test (${{ matrix.os }})
@@ -85,20 +85,20 @@ jobs:
 
       - run: tools/install.sh
 
-      # scripts/wasm-compile-examples caches its emcc objects/archives (raylib, joltc.a,
+      # scripts/web/compile-examples caches its emcc objects/archives (raylib, joltc.a,
       # zrecast.a, janet.o) under zig-out/web/tmp; the key pins the
       # whole emcc input set, so flag/vendor changes rebuild from
       # scratch (deliberate: a stale .o under changed flags would ship
       # the wrong bundle).
-      # The base (scripts/web-build) guards object reuse with [ ! -f ], and
+      # The base (scripts/web/build) guards object reuse with [ ! -f ], and
       # emcc objects carry no content address — a flag change must invalidate.
       - name: Cache emcc objects + archives
         uses: actions/cache@v4
         with:
           path: zig-out/web/tmp
-          key: wasm-cc-${{ hashFiles('scripts/wasm-compile-examples', 'scripts/web-build', 'vendor/**/*.c', 'vendor/**/*.cpp', 'vendor/**/*.h') }}
+          key: wasm-cc-${{ hashFiles('scripts/web/**', 'vendor/**/*.c', 'vendor/**/*.cpp', 'vendor/**/*.h') }}
 
-      - run: ./scripts/wasm-compile-examples --release
+      - run: ./scripts/web/compile-examples --release
 
       # Binary budget floor from docs/architecture.md (ci-enforced).
       - name: Check wasm binary budget
@@ -112,8 +112,8 @@ jobs:
 
       - name: Generate Pages preview
         run: |
-          STABILIS=$(scripts/install-stabilis "$RUNNER_TEMP")
-          STABILIS="$STABILIS" scripts/build-pages
+          STABILIS=$(scripts/site/install-stabilis "$RUNNER_TEMP")
+          STABILIS="$STABILIS" scripts/site/build-pages
 
       - name: Upload Pages preview
         uses: actions/upload-artifact@v7

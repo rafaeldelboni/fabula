@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Web bundle build base (sourced, never executed). The shared recipes
-# behind scripts/wasm-compile-examples (the example matrix) and scripts/wasm-build (the
+# behind scripts/web/compile-examples (the example matrix) and scripts/wasm-build (the
 # downstream game entry): raylib/janet objects, feature switches, the
 # engine module wiring (including jolt/zrecast archives), the emcc link
 # shapes, the hot-reload JS, and the single bundle-contract check.
@@ -112,7 +112,7 @@ webb_example_host_obj() {
     local profile=$1 features=$2 phys=$3 nav=$4
     local optimize=${5:-safe}
     local out="$WEBB_TMP/examples-host-$profile.o"
-    if [ -f "$out" ] && [ "$features" -ot "$out" ] && [ "$WEBB_ROOT/scripts/web-build" -ot "$out" ]; then
+    if [ -f "$out" ] && [ "$features" -ot "$out" ] && [ "$WEBB_ROOT/scripts/web/build" -ot "$out" ]; then
         if [ -z "$(find "$WEBB_ROOT/src" "$WEBB_ROOT/examples" -type f -name '*.zig' -newer "$out" -print -quit)" ]; then
             return 0
         fi
@@ -400,8 +400,8 @@ ZRECAST_SRC=(
 # poll its sources). WEBB_POSTJS then feeds webb_link.
 webb_hotreload() {
     local scripts_root=$1 release=$2
-    WEBB_PAGE_ARGS=(--post-js "$WEBB_ROOT/scripts/web-viewport.js"
-                    --post-js "$WEBB_ROOT/scripts/web-audio.js")
+    WEBB_PAGE_ARGS=(--post-js "$WEBB_ROOT/scripts/web/js/viewport.js"
+                    --post-js "$WEBB_ROOT/scripts/web/js/audio.js")
     WEBB_POSTJS=()
     if [ "$release" = 1 ]; then
         return
@@ -416,7 +416,7 @@ webb_hotreload() {
     cat > "$WEBB_TMP/hotreload-$key.js" <<HREOF
 var FABULA_HOTRELOAD_FILES = [$files];
 HREOF
-    cat "$WEBB_ROOT/scripts/web-hotreload.js" >> "$WEBB_TMP/hotreload-$key.js"
+    cat "$WEBB_ROOT/scripts/web/js/hotreload.js" >> "$WEBB_TMP/hotreload-$key.js"
     WEBB_POSTJS=(--post-js "$WEBB_TMP/hotreload-$key.js")
 }
 
@@ -437,8 +437,8 @@ webb_link() {
     emcc "${objs[@]}" \
         -o "$WEBB_OUT/${WEBB_PREFIX}$bundle.html" \
         --shell-file "$R/minshell.html" \
-        --js-library "$WEBB_ROOT/scripts/web-pointer.js" \
-        --js-library "$WEBB_ROOT/scripts/web-storage.js" \
+        --js-library "$WEBB_ROOT/scripts/web/js/pointer.js" \
+        --js-library "$WEBB_ROOT/scripts/web/js/storage.js" \
         -sALLOW_MEMORY_GROWTH=1 -sUSE_GLFW=3 -sMAX_WEBGL_VERSION=2 \
         -sEXPORTED_RUNTIME_METHODS=ccall -sEXPORT_ALL \
         $async_flag \
@@ -447,7 +447,7 @@ webb_link() {
         "${args[@]}"
 }
 
-# The single bundle contract check (the web-guard semantics, one
+# The single bundle contract check (the scripts/web/guard semantics, one
 # implementation): files exist, no asyncify in the callback frame path
 # when no_async, no archive symbols when the feature is compiled off,
 # and the 20 MB binary budget.
@@ -464,18 +464,18 @@ webb_guard_one() {
     fi
     if [ -s "$wasm" ]; then
         if [ "$no_async" = 1 ] && grep -qa "asyncify_start_unwind" "$wasm"; then
-            echo "wb-guard: $bundle exports asyncify (the frame path must not cross a JS boundary)" >&2; fail=1
+            echo "web guard: $bundle exports asyncify (the frame path must not cross a JS boundary)" >&2; fail=1
         fi
         if [ "$phys" = 0 ] && grep -qa "JPH_" "$wasm"; then
-            echo "web-guard: $bundle carries jolt symbols (CI-regression guard)" >&2; fail=1
+            echo "web guard: $bundle carries jolt symbols (CI-regression guard)" >&2; fail=1
         fi
         if [ "$nav" = 0 ] && grep -qa "dtNavMesh" "$wasm"; then
-            echo "web-guard: $bundle carries recast/detour symbols (CI-regression guard)" >&2; fail=1
+            echo "web guard: $bundle carries recast/detour symbols (CI-regression guard)" >&2; fail=1
         fi
         local size budget=$((20 * 1024 * 1024))
         size=$(wc -c < "$wasm")
         if [ "$size" -gt "$budget" ]; then
-            echo "web-guard: $bundle is $size bytes (> ${budget} budget)" >&2; fail=1
+            echo "web guard: $bundle is $size bytes (> ${budget} budget)" >&2; fail=1
         fi
     fi
     return "$fail"

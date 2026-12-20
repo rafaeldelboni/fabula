@@ -75,7 +75,7 @@ pub fn build(b: *std.Build) void {
     run_step.dependOn(&run_cmd.step);
 
     // The wasm bundle: the engine owns the wasm build + bundle
-    // contracts (scripts/wasm-build + its web-guard checks); this repo
+    // contracts (scripts/wasm-build + its bundle contract checks); this repo
     // carries no wasm tooling, only game content under scripts/. The
     // wasm netrepl is always off; --release also strips the script
     // hot-reload poller (a released page should not poll its sources).

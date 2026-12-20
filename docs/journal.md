@@ -3550,3 +3550,16 @@ Agents read this first; the latest entry is the current truth.
   for wasm, where it hits. Release workflow unchanged. Gates: fmt,
   example-index, engine and vendored tests, safe native build, wasm
   release bundles with web-guard.
+- 2026-12-20 — Organized `scripts/` by purpose. Runtime Janet
+  stubs stay in `scripts/lib/fbl/`; web build tooling, the example
+  catalog, the bundle guard, the hot-reload gate, and the injected
+  Emscripten JS moved under `scripts/web/` (JS in `scripts/web/js/`);
+  Pages, README example index, and Stabilis install moved under
+  `scripts/site/`. Downstream entry points `scripts/wasm-build`,
+  `scripts/install-tools`, and `scripts/lib/` kept their paths.
+  Updated workflows, docs, and internal references. `AGENTS.md` now
+  records the stable-root-paths rule and the documentation style notes.
+  Gates:
+  `scripts/check` green (fmt, engine + vendored tests, safe native
+  build, all wasm example bundles, web guard) and
+  `scripts/web/hotreload` green.

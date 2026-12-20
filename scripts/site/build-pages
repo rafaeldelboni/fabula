@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
 set -e
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 
 bundles=${WEBB_OUT:-zig-out/web}
 output=zig-out/pages
 repo=https://github.com/rafaeldelboni/fabula
 revision=${GITHUB_SHA:-main}
-scripts/example-index check
-names=$(scripts/example-index names)
+scripts/site/example-index check
+names=$(scripts/site/example-index names)
 files=()
 for name in $names; do
     for extension in html js wasm; do
         file="$bundles/fabula-$name.$extension"
         if [ ! -s "$file" ]; then
-            echo "Missing $file. Run scripts/wasm-compile-examples --release first." >&2
+            echo "Missing $file. Run scripts/web/compile-examples --release first." >&2
             exit 1
         fi
         files+=("$file")

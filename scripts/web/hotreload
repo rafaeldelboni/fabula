@@ -1,26 +1,26 @@
 #!/bin/sh
 # Web hot-reload gate: save a
 # script while the page runs and the running wasm re-evaluates it.
-# Requires a built fabula-physics-shapes bundle (scripts/wasm-compile-examples),
+# Requires a built fabula-physics-shapes bundle (scripts/web/compile-examples),
 # chromium, and node's http-server (`npx -y http-server`) — the same
 # one-server dev loop the README documents (no proxy tool).
 #
 #   1. serve zig-out/web (the bundle tree reaches the sources through
-#      the zig-out/web/examples link scripts/wasm-compile-examples creates)
+#      the zig-out/web/examples link scripts/web/compile-examples creates)
 #   2. load the page in headless chromium (NO_ASYNC/rAF bundle: this
 #      chromium's new headless never runs ASYNCIFY sync-loop bundles)
 #   3. append a probe line to a game script ("the save"), let the
 #      poller + engine watcher apply, then restore ("the fix")
 #   4. assert the two reloads and the probe print in the console log
 set -e
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 
 SRC=examples/physics-shapes/scripts/main.janet
 BUNDLE=fabula-physics-shapes.html
 HTTP_PORT=${WEB_HOTRELOAD_HTTP_PORT:-8125}
 
 if [ ! -f "zig-out/web/$BUNDLE" ]; then
-    echo "web-hotreload: missing zig-out/web/$BUNDLE; run scripts/wasm-compile-examples first" >&2
+    echo "web-hotreload: missing zig-out/web/$BUNDLE; run scripts/web/compile-examples first" >&2
     exit 1
 fi
 
@@ -42,7 +42,7 @@ trap cleanup EXIT INT TERM
 cp "$SRC" "$SRC_BAK"
 
 if [ ! -L zig-out/web/examples ]; then
-    echo "web-hotreload: zig-out/web/examples link missing; run scripts/wasm-compile-examples" >&2
+    echo "web-hotreload: zig-out/web/examples link missing; run scripts/web/compile-examples" >&2
     exit 1
 fi
 if ! git diff --quiet -- "$SRC"; then
