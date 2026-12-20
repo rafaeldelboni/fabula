@@ -24,8 +24,8 @@ jobs:
 
       - run: scripts/example-index check
 
-  native:
-    name: native (${{ matrix.os }})
+  test:
+    name: test (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
@@ -34,10 +34,25 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # Zig's build cache records source mtime and inode, so a fresh checkout
-      # on another runner misses it. Caching .zig-cache across runs only adds
-      # upload time. Tests and the build share -Doptimize=safe, so the heavy
-      # C++ dependencies compile once per OS.
+      # Zig's C compile cache keys include source mtime and inode, so a fresh
+      # checkout on another runner misses it. Caching .zig-cache for native
+      # jobs only adds upload time.
+      - uses: mlugg/setup-zig@v2
+        with:
+          use-cache: false
+
+      - run: zig build test --summary all
+
+  build:
+    name: build (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+
       - uses: mlugg/setup-zig@v2
         with:
           use-cache: false
@@ -50,8 +65,6 @@ jobs:
             libgl1-mesa-dev libx11-dev libxext-dev libxcursor-dev \
             libxrandr-dev libxinerama-dev libxi-dev
 
-      - run: zig build test -Doptimize=safe --summary all
-
       - run: zig build -Doptimize=safe --summary all
 
   wasm:
@@ -60,9 +73,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # Wasm compiles Zig objects here, and setup-zig's .zig-cache cache hits
+      # across runs. Keep it for this job only.
       - uses: mlugg/setup-zig@v2
-        with:
-          use-cache: false
 
       - name: Cache emsdk 7.0.1
         uses: actions/cache@v4
@@ -77,9 +90,8 @@ jobs:
       # whole emcc input set, so flag/vendor changes rebuild from
       # scratch (deliberate: a stale .o under changed flags would ship
       # the wrong bundle).
-      # This one keeps the input-hashed key (unlike the zig caches):
-      # the base (scripts/web-build) guards object reuse with [ ! -f ], and emcc objects
-      # carry no content address — a flag change must invalidate.
+      # The base (scripts/web-build) guards object reuse with [ ! -f ], and
+      # emcc objects carry no content address — a flag change must invalidate.
       - name: Cache emcc objects + archives
         uses: actions/cache@v4
         with:

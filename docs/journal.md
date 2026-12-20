@@ -3553,3 +3553,12 @@ Agents read this first; the latest entry is the current truth.
   cache keys with PR. Gates: fmt check, example-index check,
   `zig build test`, `zig build test -Doptimize=safe`, safe native build,
   and the release wasm example bundles with web-guard.
+- 2026-12-20 — CI follow-up after timing PR #47 against PR #45. Running
+  tests with `-Doptimize=safe` was slower (safe test compile) and
+  serializing test+build made Linux wall time 3m25s worse; wasm went
+  from 41s to 3m41s when `setup-zig` caching was disabled there. Final
+  PR shape: separate `test` and `build` matrices over Ubuntu and macOS
+  (Debug tests and safe build run in parallel per OS), `setup-zig`
+  cache off for native jobs and back on for wasm, and the wasm job stays
+  independent (no `needs`) so it starts with the rest. Wasm still keeps
+  the shared emsdk and emcc caches.
