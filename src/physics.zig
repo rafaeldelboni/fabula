@@ -1,7 +1,6 @@
 const std = @import("std");
 const zphy = @import("zjolt");
 const ecs = @import("ecs.zig");
-const jolt_ext = @import("jolt_ext.zig");
 
 // Jolt wiring behind one seam. Single-threaded
 // (num_threads = 0, jobs run on the calling thread) for determinism and
@@ -562,7 +561,7 @@ pub const World = struct {
     fn finishJoint(self: *World, desc: JointDesc, body_a: *zphy.Body, body_b: *zphy.Body) !u32 {
         const space: c_int = if (desc.local_space) 1 else 0;
         const constraint: ?*zphy.Constraint = switch (desc.kind) {
-            .fixed => jolt_ext.Fabula_CreateFixedJoint(
+            .fixed => zphy.fabula_ext.Fabula_CreateFixedJoint(
                 body_a,
                 body_b,
                 space,
@@ -570,8 +569,8 @@ pub const World = struct {
                 &desc.point_a,
                 &desc.point_b,
             ),
-            .point => jolt_ext.Fabula_CreatePointJoint(body_a, body_b, space, &desc.point_a, &desc.point_b),
-            .hinge => jolt_ext.Fabula_CreateHingeJoint(
+            .point => zphy.fabula_ext.Fabula_CreatePointJoint(body_a, body_b, space, &desc.point_a, &desc.point_b),
+            .hinge => zphy.fabula_ext.Fabula_CreateHingeJoint(
                 body_a,
                 body_b,
                 space,
@@ -585,7 +584,7 @@ pub const World = struct {
                 desc.limit_max,
                 desc.friction,
             ),
-            .slider => jolt_ext.Fabula_CreateSliderJoint(
+            .slider => zphy.fabula_ext.Fabula_CreateSliderJoint(
                 body_a,
                 body_b,
                 space,
@@ -601,7 +600,7 @@ pub const World = struct {
                 desc.limit_max,
                 desc.friction,
             ),
-            .distance => jolt_ext.Fabula_CreateDistanceJoint(
+            .distance => zphy.fabula_ext.Fabula_CreateDistanceJoint(
                 body_a,
                 body_b,
                 space,
@@ -610,7 +609,7 @@ pub const World = struct {
                 desc.min_distance,
                 desc.max_distance,
             ),
-            .cone => jolt_ext.Fabula_CreateConeJoint(
+            .cone => zphy.fabula_ext.Fabula_CreateConeJoint(
                 body_a,
                 body_b,
                 space,
@@ -816,9 +815,9 @@ pub const World = struct {
     }
 
     pub fn raycastFiltered(self: *World, from: [3]f32, to: [3]f32, opts: QueryOpts) ?RaycastHit {
-        var raw: jolt_ext.RayHit = undefined;
+        var raw: zphy.fabula_ext.RayHit = undefined;
         const ignore_raw: u32 = if (opts.ignore) |id| @backingInt(id) else 0xFFFFFFFF;
-        jolt_ext.Fabula_CastRay(
+        zphy.fabula_ext.Fabula_CastRay(
             @ptrCast(self.physics.getNarrowPhaseQuery()),
             &from,
             &to,
@@ -860,9 +859,9 @@ pub const World = struct {
         const normalized = normalizeQuat(rot) orelse return error.InvalidShape;
         const created = try makeShape(shape);
         defer created.release();
-        var raw: jolt_ext.ShapeCastHit = undefined;
+        var raw: zphy.fabula_ext.ShapeCastHit = undefined;
         const ignore_raw: u32 = if (opts.ignore) |id| @backingInt(id) else 0xFFFFFFFF;
-        jolt_ext.Fabula_CastShape(
+        zphy.fabula_ext.Fabula_CastShape(
             @ptrCast(self.physics.getNarrowPhaseQuery()),
             @ptrCast(created),
             &from,

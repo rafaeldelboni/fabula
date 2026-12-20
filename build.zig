@@ -185,18 +185,6 @@ pub fn build(b: *std.Build) void {
     // engine suite (drops a box onto a floor and checks entity<->body sync).
     engine_mod.addImport("zjolt", zjolt_dep.module("root"));
     engine_mod.linkLibrary(zjolt_dep.artifact("joltc"));
-    engine_mod.addIncludePath(b.path("vendor/zjolt/libs"));
-    engine_mod.addIncludePath(b.path("vendor/zjolt/libs/JoltC"));
-    engine_mod.addCSourceFile(.{
-        .file = b.path("src/jolt_ext.cpp"),
-        .flags = &.{
-            "-std=c++17",
-            "-fno-exceptions",
-            "-fno-access-control",
-            "-fno-sanitize=undefined",
-            "-DJPH_CROSS_PLATFORM_DETERMINISTIC",
-        },
-    });
 
     const zrecast_dep = b.dependency("zrecast", .{ .target = target, .optimize = optimize });
     _ = zrecast_dep.artifact("zrecast");

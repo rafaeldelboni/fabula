@@ -1,4 +1,6 @@
-const zphy = @import("zjolt");
+const zphy = @import("zphysics.zig");
+
+// Fabula local extension bindings (see vendor/UPSTREAM).
 
 pub const RayHit = extern struct {
     hit: i32,

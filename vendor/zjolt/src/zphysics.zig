@@ -3,6 +3,7 @@ const std = @import("std");
 const assert = std.debug.assert;
 const options = @import("zphysics_options");
 const c = @import("jolt_c");
+pub const fabula_ext = @import("fabula_ext.zig");
 
 pub const Real = c.JPC_Real;
 comptime {

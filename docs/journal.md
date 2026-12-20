@@ -3499,11 +3499,15 @@ Agents read this first; the latest entry is the current truth.
   commands and explains which native tools and libraries each needs.
   Verified the starter's Apple Silicon, Intel macOS, and WebAssembly
   release builds against the local engine.
-- 2026-12-19 — Phase 7 physics gameplay hooks. New `src/jolt_ext.cpp`
-  (compiled into the engine module natively and into the joltc archive
-  by `scripts/web-build`) adds filtered ray/shape queries and
-  constraint creation on top of the pinned vendored joltc, keeping
-  `vendor/zjolt` untouched. Collision layers: bodies carry `:layer`
+- 2026-12-19 — Phase 7 physics gameplay hooks. New
+  `vendor/zjolt/libs/JoltC/FabulaPhysicsC.{cpp,h}` plus
+  `vendor/zjolt/src/fabula_ext.zig` (re-exported from `zphysics.zig` and
+  compiled into the joltc archive natively and by `scripts/web-build`)
+  add filtered ray/shape queries and constraint creation on top of the
+  pinned vendored joltc. `vendor/UPSTREAM` now records the full local
+  drift inventory for zjolt and zrecast (Zig 0.17 adaptations, character
+  mirror fixes, this Jolt extension) as the source for a future fork.
+  Collision layers: bodies carry `:layer`
   (0..7) and an 8-bit `:mask` (number or layer list), packed into the
   Jolt object layer (mask high byte, layer bits 1..3, moving bit 0);
   broad-phase mirrors the low byte (16 layers), static-static stays

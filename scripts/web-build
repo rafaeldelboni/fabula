@@ -170,19 +170,18 @@ ZEOPT
             -DJPH_CROSS_PLATFORM_DETERMINISTIC \
             "$JOLT/libs/JoltC/JoltPhysicsC.h" > "$WEBB_TMP/jolt_c.zig"
     fi
-    if [ -f "$WEBB_TMP/joltc.a" ] && [ ! "$WEBB_ROOT/src/jolt_ext.cpp" -nt "$WEBB_TMP/joltc.a" ] && \
-        ar t "$WEBB_TMP/joltc.a" 2>/dev/null | grep -q engine_jolt_ext.o; then return; fi
+    if [ -f "$WEBB_TMP/joltc.a" ]; then return; fi
     mkdir -p "$WEBB_TMP/jolt"
     local JOLT_FLAGS="-std=c++17 -Os -fno-exceptions -fno-access-control \
         -fno-sanitize=undefined -DJPH_CROSS_PLATFORM_DETERMINISTIC -w \
         -include type_traits \
         -I$JOLT/libs -I$JOLT/libs/JoltC"
-    local JOLT_EXT="$WEBB_ROOT/src/jolt_ext.cpp"
     # -include type_traits: emsdk 7 libc++ no longer pulls <type_traits> out
     # of <utility>; Jolt headers assume it transitively.
 JOLT_SRC=(
     JoltC/JoltPhysicsC.cpp
     JoltC/JoltPhysicsC_Extensions.cpp
+    JoltC/FabulaPhysicsC.cpp
     AABBTree/AABBTreeBuilder.cpp
     Core/Color.cpp
     Core/Factory.cpp
@@ -329,10 +328,6 @@ JOLT_SRC=(
             emcc "$src" -c -o "$obj" $JOLT_FLAGS
         fi
     done
-    local ext_obj="$WEBB_TMP/jolt/engine_jolt_ext.o"
-    if [ ! -f "$ext_obj" ] || [ "$JOLT_EXT" -nt "$ext_obj" ]; then
-        emcc "$JOLT_EXT" -c -o "$ext_obj" $JOLT_FLAGS
-    fi
     emar rcs "$WEBB_TMP/joltc.a" "$WEBB_TMP"/jolt/*.o
 }
 

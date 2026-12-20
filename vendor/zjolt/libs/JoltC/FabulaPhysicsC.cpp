@@ -1,9 +1,8 @@
-// Engine-local Jolt bindings layered onto the vendored joltc library:
-// filtered ray/shape queries and constraint (joint) creation. Kept in
-// src/ so vendor/zjolt stays a clean pinned copy (zjolt's build.zig
-// user_extensions option adds this file to the joltc archive).
+// Fabula local extension to the vendored JoltC wrapper (see
+// vendor/UPSTREAM): filtered ray/shape queries and constraint (joint)
+// creation not exposed by upstream. Compiled into the joltc archive.
 
-#include <stdint.h>
+#include "FabulaPhysicsC.h"
 
 #include <Jolt/Jolt.h>
 #include <Jolt/Physics/PhysicsSystem.h>
@@ -100,24 +99,6 @@ inline void *FabulaConstraint(TwoBodyConstraint *in_constraint)
 }
 
 } // namespace
-
-struct FabulaRayHit
-{
-    int32_t hit;
-    uint32_t body_index;
-    uint32_t sub_shape_id;
-    float fraction;
-    float pos[3];
-};
-
-struct FabulaShapeCastHit
-{
-    int32_t hit;
-    uint32_t body_index;
-    float fraction;
-    float pos[3];
-    float normal[3];
-};
 
 extern "C" void Fabula_CastRay(const void *in_query,
                                const float in_from[3],
