@@ -120,6 +120,110 @@ pub const BakeHooks = struct {
     bake: *const fn (ctx: *anyopaque, out_handle: u32, entries: []const BakeEntry) bool,
 };
 
+// Runtime mesh buffers (fbl.render/mesh-new!, mesh-update!): scripts
+// supply vertex/triangle data, the host owns the GPU mesh under the
+// allocated handle. Missing normals are computed engine-side before the
+// hook runs.
+pub const MeshData = struct {
+    vertices: []const f32,
+    texcoords: ?[]const f32 = null,
+    normals: ?[]const f32 = null,
+    colors: ?[]const u8 = null,
+    indices: ?[]const u16 = null,
+    color: [3]f32 = .{ 1, 1, 1 },
+    texture: ?[:0]const u8 = null,
+
+    pub fn vertexCount(self: MeshData) usize {
+        return self.vertices.len / 3;
+    }
+
+    pub fn valid(self: MeshData) bool {
+        if (self.vertices.len == 0 or self.vertices.len % 3 != 0) return false;
+        const v = self.vertexCount();
+        if (v > std.math.maxInt(u16)) return false;
+        for (self.vertices) |value| if (!std.math.isFinite(value)) return false;
+        if (self.normals) |normals| {
+            if (normals.len != v * 3) return false;
+            for (normals) |value| if (!std.math.isFinite(value)) return false;
+        }
+        if (self.texcoords) |uvs| {
+            if (uvs.len != v * 2) return false;
+            for (uvs) |value| if (!std.math.isFinite(value)) return false;
+        }
+        if (self.colors) |colors| {
+            if (colors.len != v * 4) return false;
+        }
+        if (self.indices) |indices| {
+            if (indices.len == 0 or indices.len % 3 != 0) return false;
+            for (indices) |index| if (index >= v) return false;
+        } else if (v < 3 or v % 3 != 0) return false;
+        for (self.color) |value| if (!std.math.isFinite(value)) return false;
+        return true;
+    }
+};
+
+pub const MeshHooks = struct {
+    ctx: *anyopaque,
+    create: *const fn (ctx: *anyopaque, handle: u32, data: MeshData) bool,
+    update: *const fn (ctx: *anyopaque, handle: u32, data: MeshData) bool,
+};
+
+pub const MeshError = error{ MeshUnavailable, InvalidMesh, UnknownHandle, OutOfMemory };
+
+// Smooth per-vertex normals for data without a :normals buffer: face
+// normals accumulate into their vertices, zero sums fall back to +Y.
+pub fn computeNormals(
+    allocator: std.mem.Allocator,
+    vertices: []const f32,
+    indices: ?[]const u16,
+) std.mem.Allocator.Error![]f32 {
+    const v = vertices.len / 3;
+    const normals = try allocator.alloc(f32, v * 3);
+    @memset(normals, 0);
+    const tri_count = if (indices) |idx| idx.len / 3 else v / 3;
+    var t: usize = 0;
+    while (t < tri_count) : (t += 1) {
+        const a = if (indices) |idx| idx[t * 3] else t * 3;
+        const b = if (indices) |idx| idx[t * 3 + 1] else t * 3 + 1;
+        const c = if (indices) |idx| idx[t * 3 + 2] else t * 3 + 2;
+        if (a >= v or b >= v or c >= v) continue;
+        const ax = vertices[a * 3];
+        const ay = vertices[a * 3 + 1];
+        const az = vertices[a * 3 + 2];
+        const e1x = vertices[b * 3] - ax;
+        const e1y = vertices[b * 3 + 1] - ay;
+        const e1z = vertices[b * 3 + 2] - az;
+        const e2x = vertices[c * 3] - ax;
+        const e2y = vertices[c * 3 + 1] - ay;
+        const e2z = vertices[c * 3 + 2] - az;
+        const nx = e1y * e2z - e1z * e2y;
+        const ny = e1z * e2x - e1x * e2z;
+        const nz = e1x * e2y - e1y * e2x;
+        for ([_]usize{ a, b, c }) |i| {
+            normals[i * 3] += nx;
+            normals[i * 3 + 1] += ny;
+            normals[i * 3 + 2] += nz;
+        }
+    }
+    var i: usize = 0;
+    while (i < v) : (i += 1) {
+        const nx = normals[i * 3];
+        const ny = normals[i * 3 + 1];
+        const nz = normals[i * 3 + 2];
+        const len = @sqrt(nx * nx + ny * ny + nz * nz);
+        if (len > 1e-8) {
+            normals[i * 3] = nx / len;
+            normals[i * 3 + 1] = ny / len;
+            normals[i * 3 + 2] = nz / len;
+        } else {
+            normals[i * 3] = 0;
+            normals[i * 3 + 1] = 1;
+            normals[i * 3 + 2] = 0;
+        }
+    }
+    return normals;
+}
+
 // Skinned-asset animations (protocol render/): the host loads the
 // ModelAnimations at load time and applies
 // poses; the engine owns per-entity playback state and the host only
@@ -207,6 +311,8 @@ pub const Entry = struct {
     // Source handles this entry pinned (the baked meshes borrow the
     // sources' GPU data); retained at creation, released on release.
     deps: []const u32 = &.{},
+    // Created by mesh-new! and replaceable with mesh-update!.
+    runtime: bool = false,
 };
 
 pub const LoadError = error{ LoadFailed, ParseFailed, GenFailed, OutOfMemory };
@@ -219,6 +325,7 @@ pub const State = struct {
     anims: ?AnimHooks = null,
     gen_hooks: ?GenHooks = null,
     bake_hooks: ?BakeHooks = null,
+    mesh_hooks: ?MeshHooks = null,
     cubicmap_loader: ?CubicmapLoader = null,
     anim_events: std.AutoHashMapUnmanaged(ClipKey, []EventMarker) = .empty,
 
@@ -266,6 +373,30 @@ pub const State = struct {
 
     pub fn setBakeHooks(self: *State, b: BakeHooks) void {
         self.bake_hooks = b;
+    }
+
+    pub fn setMeshHooks(self: *State, m: MeshHooks) void {
+        self.mesh_hooks = m;
+    }
+
+    pub fn newMesh(self: *State, data: MeshData) MeshError!u32 {
+        const hooks = self.mesh_hooks orelse return error.MeshUnavailable;
+        if (!data.valid()) return error.InvalidMesh;
+        const handle = self.admit(&.{}) orelse return error.OutOfMemory;
+        if (self.entries.getPtr(handle)) |entry| entry.runtime = true;
+        if (!hooks.create(hooks.ctx, handle, data)) {
+            self.drop(handle);
+            return error.InvalidMesh;
+        }
+        return handle;
+    }
+
+    pub fn updateMesh(self: *State, handle: u32, data: MeshData) MeshError!void {
+        const hooks = self.mesh_hooks orelse return error.MeshUnavailable;
+        const entry = self.entries.getPtr(handle) orelse return error.UnknownHandle;
+        if (!entry.runtime) return error.UnknownHandle;
+        if (!data.valid()) return error.InvalidMesh;
+        if (!hooks.update(hooks.ctx, handle, data)) return error.InvalidMesh;
     }
 
     pub fn animCountOf(self: *State, handle: u32) c_int {
@@ -667,4 +798,49 @@ test "mesh-bounds goes through the optional loader hook" {
     defer st2.deinit();
     _ = try st2.load("assets/test/gltf/waterfallGuide18.gltf");
     try std.testing.expect(st2.boundsOf(1) == null);
+}
+
+test "runtime mesh data validation and normal computation" {
+    const vertices = [_]f32{ 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+    const indices = [_]u16{ 0, 1, 2 };
+    const data = MeshData{ .vertices = &vertices, .indices = &indices };
+    try std.testing.expect(data.valid());
+    const four = [_]f32{ 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 1 };
+    try std.testing.expect(!(MeshData{ .vertices = &four }).valid());
+    const normals = try computeNormals(std.testing.allocator, &vertices, &indices);
+    defer std.testing.allocator.free(normals);
+    try std.testing.expectEqual(@as(f32, 0), normals[0]);
+    try std.testing.expectApproxEqAbs(@as(f32, -1), normals[1], 1e-5);
+    try std.testing.expectApproxEqAbs(@as(f32, 0), normals[2], 1e-5);
+
+    const H = struct {
+        var created: u32 = 0;
+        var updated: u32 = 0;
+        fn create(_: *anyopaque, handle: u32, _: MeshData) bool {
+            created = handle;
+            return true;
+        }
+        fn update(_: *anyopaque, handle: u32, _: MeshData) bool {
+            updated = handle;
+            return true;
+        }
+    };
+    var st = State.init(std.testing.allocator);
+    defer st.deinit();
+    st.setMeshHooks(.{ .ctx = @ptrCast(&st), .create = H.create, .update = H.update });
+    const h = try st.newMesh(data);
+    try std.testing.expectEqual(@as(u32, 1), H.created);
+    try st.updateMesh(h, data);
+    try std.testing.expectEqual(@as(u32, 1), H.updated);
+    try std.testing.expectError(error.InvalidMesh, st.updateMesh(h, MeshData{ .vertices = &four }));
+    // A loaded gltf handle is not a runtime mesh.
+    st.setLoader(.{ .ctx = @ptrCast(&st), .load = struct {
+        fn f(_: *anyopaque, _: u32, _: [:0]const u8) bool {
+            return true;
+        }
+    }.f, .unload = struct {
+        fn f(_: *anyopaque, _: u32) void {}
+    }.f });
+    const gltf = try st.load("assets/test/gltf/waterfallGuide18.gltf");
+    try std.testing.expectError(error.UnknownHandle, st.updateMesh(gltf, data));
 }

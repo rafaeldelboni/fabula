@@ -34,6 +34,8 @@ pub const Kind = enum {
     spline,
     texture,
     text_ex,
+    target_begin,
+    target_end,
 };
 
 pub const Item = struct {
@@ -68,6 +70,9 @@ pub const Item = struct {
 pub const Queue = struct {
     allocator: std.mem.Allocator,
     items: std.ArrayListUnmanaged(Item) = .empty,
+    // Set between begin-target! and end-target! so 2D draws inside a
+    // render texture stay in raw target pixels (UI scale does not apply).
+    target_active: bool = false,
 
     pub fn init(allocator: std.mem.Allocator) Queue {
         return .{ .allocator = allocator };
@@ -94,6 +99,7 @@ pub const Queue = struct {
             }
         }
         self.items.clearRetainingCapacity();
+        self.target_active = false;
     }
 
     pub fn len(self: *const Queue) usize {

@@ -32,6 +32,18 @@ Play a clip using its authored duration. Pass true to loop. A one-shot clip hold
 Bake static geometry from maps {:mesh handle :node index :pos [x y z]}. :node selects one glTF node and :pos offsets the source. Both are optional. Returns one batched mesh handle; sources stay pinned until it releases."
   nil)
 
+(def create-render-texture!
+  "(fbl.render/create-render-texture! [w h]) -> handle
+
+Create an offscreen render texture. Draw into it from scripts with fbl.draw/begin-target! and fbl.draw/end-target!, or render the 3D scene into it with fbl.render/set-scene-target!. Use it as a 2D texture handle and in material maps."
+  nil)
+
+(def gen-image!
+  "(fbl.render/gen-image! spec) -> handle
+
+Generate a procedural image. spec is a map with :size [w h] and :kind: :color (:color), :checkered (:color-a :color-b :cells), :gradient-linear (:start :end :direction degrees), :gradient-radial (:inner :outer :density), :white-noise (:factor), :perlin-noise (:offset [x y] :scale), :cellular (:tile-size), or :pixels (:data RGBA byte string). Colors are [r g b] or [r g b a] 0-255. Sizes are 1..2048 per side."
+  nil)
+
 (def gen-mesh!
   "(fbl.render/gen-mesh! spec color?)
 
@@ -42,6 +54,24 @@ Generate a primitive mesh from a spec -> a mesh handle (the same handle type loa
   "(fbl.render/gltf-nodes handle)
 
 Return node tables in file order. :pos, :rot and :scale are local. :parent and :children are zero-based node indices. :active marks the default scene. :world-pos, :world-rot, :world-scale and :world-matrix describe world transforms. :mesh is a geometry reference for a mesh node, :bounds holds its local [min max], and :light carries KHR_lights_punctual data. :extras contains the node's custom properties."
+  nil)
+
+(def image->texture!
+  "(fbl.render/image->texture! image opts?) -> texture handle
+
+Upload an image handle as a texture. opts accepts :filter (:point, :bilinear, :trilinear), :wrap (:repeat, :clamp, :mirror-repeat, :mirror-clamp), and :mipmaps bool. Use update-texture! to refresh the texture after pixel edits."
+  nil)
+
+(def image-pixel
+  "(fbl.render/image-pixel handle [x y]) -> [r g b a]
+
+Read one RGBA pixel from an image handle (0-255)."
+  nil)
+
+(def image-size
+  "(fbl.render/image-size handle) -> [w h]
+
+Return an image handle's pixel size."
   nil)
 
 (def light-add!
@@ -80,6 +110,12 @@ Load a TTF font at a base pixel size and return a font handle. Use the handle wi
 Load a glTF/GLB asset and return an opaque mesh handle. Node data (names, transforms, glTF extras) is available through fbl.render/gltf-nodes. GPU resources release when the last entity using the mesh is destroyed."
   nil)
 
+(def load-image!
+  "(fbl.render/load-image! path) -> handle
+
+Load an image file into CPU memory and return an image handle. The pixels stay in RGBA8 for image-pixel, set-image-pixel!, and image->texture!. Release it with fbl.render/unload-image!."
+  nil)
+
 (def load-shader!
   "(fbl.render/load-shader! vertex-path fragment-path) -> handle
 (fbl.render/load-shader! {:vertex path :fragment path :vertex-es2 path? :fragment-es2 path?}) -> handle
@@ -97,6 +133,18 @@ Load an image file as a texture and return a texture handle. Use it with fbl.dra
   "(fbl.render/mesh-bounds handle)
 
 Scene-space bounds of a loaded/generated/baked mesh handle: {:min [x y z] :max [x y z]} or nil when unavailable. Read-only helper for instance layouts and camera framing."
+  nil)
+
+(def mesh-new!
+  "(fbl.render/mesh-new! props) -> mesh handle
+
+Create a runtime mesh from script data. props: :verts flat XYZ numbers (required, up to 65535 vertices), :tris flat triangle indices (optional; consecutive triangles when omitted), :normals flat XYZ numbers (computed when omitted), :uvs flat UV numbers, :colors flat RGBA bytes 0-255, :color [r g b] albedo tint floats 0-1, :texture image path. Attach the handle to an entity :mesh or update it with fbl.render/mesh-update!."
+  nil)
+
+(def mesh-update!
+  "(fbl.render/mesh-update! handle props)
+
+Replace a runtime mesh's geometry in place. props uses the geometry keys of mesh-new! (:verts required, :tris, :normals, :uvs, :colors) plus optional :color. Vertices and indices counts may change. The handle stays valid for entities using it."
   nil)
 
 (def morph-count
@@ -129,6 +177,12 @@ Set the target FPS cap; 0 uncaps (web falls back to the display-paced rAF loop).
 Gamma-correct output (pow 1/2.2): the brighter, warmed raylib-example look. Default off."
   nil)
 
+(def set-image-pixel!
+  "(fbl.render/set-image-pixel! handle [x y] color)
+
+Write one RGBA pixel to an image handle. color is [r g b] or [r g b a] 0-255."
+  nil)
+
 (def set-post!
   "(fbl.render/set-post! props) / (fbl.render/set-post! nil)
 
@@ -141,10 +195,16 @@ Gamma-correct output (pow 1/2.2): the brighter, warmed raylib-example look. Defa
 Set the internal 3D render resolution (render resolution separate from viewport size; the host scales the frame back onto the viewport). [w h] keeps the viewport aspect (the host adjusts h). The default is the viewport itself (direct rendering)."
   nil)
 
+(def set-scene-target!
+  "(fbl.render/set-scene-target! handle) / (fbl.render/set-scene-target! nil)
+
+Render the 3D scene into a render texture handle instead of the viewport until cleared with nil. The overlay stays on screen, so draw the render texture with fbl.draw/texture! to display it. Internal resolution and post-processing are bypassed while a scene target is set."
+  nil)
+
 (def set-skybox!
   "(fbl.render/set-skybox! props) / (fbl.render/set-skybox! nil)
 
-Full-screen skybox behind the 3D scene. props accepts :texture (equirectangular image path), :top/:horizon/:bottom gradient colors [r g b], and :enabled bool (default true). nil turns the skybox off."
+Full-screen skybox behind the 3D scene. props accepts :texture (equirectangular image path or texture handle), :top/:horizon/:bottom gradient colors [r g b], and :enabled bool (default true). nil turns the skybox off."
   nil)
 
 (def set-ui-scale!
@@ -189,6 +249,18 @@ Return the current overlay UI scale (default 1)."
 Release a font handle."
   nil)
 
+(def unload-image!
+  "(fbl.render/unload-image! handle)
+
+Release an image handle."
+  nil)
+
+(def unload-render-texture!
+  "(fbl.render/unload-render-texture! handle)
+
+Release a render texture handle."
+  nil)
+
 (def unload-shader!
   "(fbl.render/unload-shader! handle)
 
@@ -199,5 +271,11 @@ Release a custom shader handle."
   "(fbl.render/unload-texture! handle)
 
 Release a texture handle."
+  nil)
+
+(def update-texture!
+  "(fbl.render/update-texture! texture image)
+
+Replace a texture's pixels from an image handle of the same size. The texture handle stays valid."
   nil)
 

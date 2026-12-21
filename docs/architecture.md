@@ -50,6 +50,28 @@ browser. Janet game code uses the Fabula rendering API, which keeps
 raylib calls inside the engine. The [triangle example](../examples/triangle/)
 verifies the renderer on native and web targets.
 
+## Asset pipeline
+
+Static assets come from glTF files, image files, fonts, shaders, audio,
+and script-generated data. The render asset handles cover meshes
+(glTF, generated, baked, and runtime buffers), images (RGBA8 in CPU
+memory), textures (including render textures), fonts, and shaders. The
+engine owns handles and validity checks; the host adapter owns raylib
+objects through hooks, so the engine test suite stays raylib-free.
+
+Runtime meshes keep dynamic vertex buffers. Same-size updates copy into
+the CPU buffers and upload through `UpdateMeshBuffer`; topology changes
+rebuild the model under the same handle. Procedural images use raylib's
+generator and raw pixel data; scripts can edit pixels and refresh the
+texture.
+
+`fbl.assets` queues named loads from a manifest or lazy requests. The
+engine steps one job per frame, so loads do not block startup and
+scripts poll progress. On web the files still travel inside the bundle
+(preloaded by Emscripten); the manifest defers initialization and upload.
+The loader stores paths on the engine side and unloads handles on
+release or clear.
+
 ## Platforms
 
 - Web: the primary, everywhere target. wasm32 (zig objects + emsdk

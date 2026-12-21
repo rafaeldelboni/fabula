@@ -6,7 +6,7 @@
 # only advertise what actually works. Run via zig build gen-stubs after
 # landing new fbl cfuns (native only); output is idempotent.
 
-(def nss ["scene" "ent" "input" "phys" "nav" "audio" "storage" "render" "camera" "draw" "game" "level" "keys"])
+(def nss ["scene" "ent" "input" "phys" "nav" "audio" "storage" "render" "camera" "draw" "game" "level" "keys" "assets"])
 
 (def header
   ```

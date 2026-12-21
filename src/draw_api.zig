@@ -42,6 +42,8 @@ pub fn register(env: [*c]j.JanetTable, q: *draw.Queue, ui_state: *ui.State) fbl.
     j.janet_def(mod, "sprite!", j.janet_wrap_cfunction(&cfunSprite), "(fbl.draw/sprite! handle frame cell pos opts?)\n\nQueue one frame of a sprite sheet laid out left-to-right, top-to-bottom. cell is [w h] frame pixels. opts supports :scale (default 1), :color tint, :rotation degrees, and :origin [ox oy] rotation offset.");
     j.janet_def(mod, "rectangle!", j.janet_wrap_cfunction(jz.cfun("rectangle!", rectangle)), "(fbl.draw/rectangle! bounds color)\n\nQueue a filled rectangle [x y width height] in UI units.");
     j.janet_def(mod, "rectangle-wires!", j.janet_wrap_cfunction(jz.cfun("rectangle-wires!", rectangleWires)), "(fbl.draw/rectangle-wires! bounds color)\n\nQueue a rectangle outline [x y width height] in UI units. The stroke scales with fbl.render/ui-scale.");
+    j.janet_def(mod, "begin-target!", j.janet_wrap_cfunction(&cfunBeginTarget), "(fbl.draw/begin-target! handle clear?)\n\nRedirect subsequent queued 2D draws into a render texture handle from fbl.render/create-render-texture!. Optional clear is an [r g b] or [r g b a] 0-255 color (default transparent black). Coordinates inside the target use raw target pixels and ignore the overlay UI scale. Close it with fbl.draw/end-target!.");
+    j.janet_def(mod, "end-target!", j.janet_wrap_cfunction(&cfunEndTarget), "(fbl.draw/end-target!)\n\nClose the current render texture draw target and return queued 2D draws to the viewport.");
     // Re-merge so the merged prefix bindings see the cfuns just bound.
     try fbl.merge(env, "draw");
 }
@@ -56,6 +58,9 @@ pub fn clearRegistered(q: *draw.Queue) void {
 var msg_buf: [256]u8 = undefined;
 
 fn uiScale() f32 {
+    if (registered) |q| {
+        if (q.target_active) return 1;
+    }
     return registered_ui.?.ui_scale;
 }
 
@@ -318,6 +323,38 @@ fn rectangle(bounds: j.Janet, color: j.Janet) j.Janet {
 
 fn rectangleWires(bounds: j.Janet, color: j.Janet) j.Janet {
     return queueRectangle(.rectangle_wires, "rectangle-wires!", bounds, color);
+}
+
+fn cfunBeginTarget(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
+    if (argc != 1 and argc != 2) j.janet_arity(argc, 1, 2);
+    if (j.janet_checktype(argv[0], j.JANET_NUMBER) == 0)
+        j.janet_panic("fbl.draw/begin-target!: expects a render texture handle");
+    const n = j.janet_unwrap_number(argv[0]);
+    if (!(n >= 1 and @floor(n) == n and n <= std.math.maxInt(u32)))
+        j.janet_panic("fbl.draw/begin-target!: unknown render texture handle");
+    const handle: u32 = @intFromFloat(n);
+    if (!registered_ui.?.isRenderTexture(handle))
+        j.janet_panic("fbl.draw/begin-target!: unknown render texture handle");
+    const queue = registered.?;
+    if (queue.target_active)
+        j.janet_panic("fbl.draw/begin-target!: a draw target is already active");
+    const clear: [4]u8 = if (argc == 2) readColor(argv[1], "begin-target!") else .{ 0, 0, 0, 0 };
+    queue.target_active = true;
+    return push(.{
+        .kind = .target_begin,
+        .handle = handle,
+        .color = clear,
+    });
+}
+
+fn cfunEndTarget(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
+    _ = argv;
+    j.janet_fixarity(argc, 0);
+    const queue = registered.?;
+    if (!queue.target_active)
+        j.janet_panic("fbl.draw/end-target!: no draw target is active");
+    queue.target_active = false;
+    return push(.{ .kind = .target_end });
 }
 
 fn cfunText(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {

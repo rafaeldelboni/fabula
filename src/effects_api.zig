@@ -2,27 +2,33 @@ const std = @import("std");
 const fbl = @import("fbl.zig");
 const j = @import("janet_h.zig");
 const effects = @import("effects.zig");
+const ui = @import("ui.zig");
 
 // The fbl.render material/effect cfuns (docs/protocol.md render/):
 // custom shaders, fog, skybox, and post-processing settings. The host
 // hooks own the GPU side; the engine validates and stores the state.
 
 var registered: ?*effects.State = null;
+var registered_ui: ?*ui.State = null;
 
-pub fn register(env: [*c]j.JanetTable, s: *effects.State) fbl.Error!void {
+pub fn register(env: [*c]j.JanetTable, s: *effects.State, ui_state: *ui.State) fbl.Error!void {
     registered = s;
+    registered_ui = ui_state;
     const mod = try fbl.module(env, "render");
     j.janet_def(mod, "load-shader!", j.janet_wrap_cfunction(&cfunLoadShader), "(fbl.render/load-shader! vertex-path fragment-path) -> handle\n(fbl.render/load-shader! {:vertex path :fragment path :vertex-es2 path? :fragment-es2 path?}) -> handle\n\nLoad a custom GLSL shader from source files (native or web virtual FS paths). The map form can carry separate ES2 sources for web builds; the 2-path form uses the same files on both targets. Custom shaders use raylib's material attribute/uniform names (vertexPosition, vertexTexCoord, vertexNormal, vertexColor, mvp, matModel, matNormal, texture0, colDiffuse). Use the handle with fbl.ent/set-material! :shader and set uniforms with fbl.render/shader-set!.");
     j.janet_def(mod, "unload-shader!", j.janet_wrap_cfunction(&cfunUnloadShader), "(fbl.render/unload-shader! handle)\n\nRelease a custom shader handle.");
     j.janet_def(mod, "shader-set!", j.janet_wrap_cfunction(&cfunShaderSet), "(fbl.render/shader-set! handle props)\n\nSet custom shader uniforms. props maps uniform names to a number or a 1-4 number tuple. Values stay set until changed.");
     j.janet_def(mod, "set-fog!", j.janet_wrap_cfunction(&cfunSetFog), "(fbl.render/set-fog! props) / (fbl.render/set-fog! nil)\n\nScene distance fog in the lit shader. props accepts :color [r g b] floats, :density n (0 disables), :start (clear distance before fog begins, default 0), and :enabled bool. nil turns fog off.");
-    j.janet_def(mod, "set-skybox!", j.janet_wrap_cfunction(&cfunSetSkybox), "(fbl.render/set-skybox! props) / (fbl.render/set-skybox! nil)\n\nFull-screen skybox behind the 3D scene. props accepts :texture (equirectangular image path), :top/:horizon/:bottom gradient colors [r g b], and :enabled bool (default true). nil turns the skybox off.");
+    j.janet_def(mod, "set-skybox!", j.janet_wrap_cfunction(&cfunSetSkybox), "(fbl.render/set-skybox! props) / (fbl.render/set-skybox! nil)\n\nFull-screen skybox behind the 3D scene. props accepts :texture (equirectangular image path or texture handle), :top/:horizon/:bottom gradient colors [r g b], and :enabled bool (default true). nil turns the skybox off.");
     j.janet_def(mod, "set-post!", j.janet_wrap_cfunction(&cfunSetPost), "(fbl.render/set-post! props) / (fbl.render/set-post! nil)\n\n3D scene post-processing: :tonemap (:none, :reinhard, :aces), :bloom n (0 disables), :aa (:none, :fxaa), and :shader handle (a custom post shader from fbl.render/load-shader! that replaces the built-in post shader; false clears it). nil resets all post effects off. The 2D overlay stays crisp.");
     try fbl.merge(env, "render");
 }
 
 pub fn clearRegistered(s: *effects.State) void {
-    if (registered == s) registered = null;
+    if (registered == s) {
+        registered = null;
+        registered_ui = null;
+    }
 }
 
 var msg_buf: [256]u8 = undefined;
@@ -201,6 +207,7 @@ fn cfunSetSkybox(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     const st = state();
     if (j.janet_checktype(argv[0], j.JANET_NIL) != 0) {
         st.skybox.enabled = false;
+        st.skybox.texture_handle = null;
         st.setSkyboxTexture(null) catch
             j.janet_panic("fbl.render/set-skybox!: out of memory");
         return j.janet_wrap_nil();
@@ -211,12 +218,28 @@ fn cfunSetSkybox(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     const props = argv[0];
     var new_texture: ?[]const u8 = null;
     var set_texture = false;
+    var texture_handle: ?u32 = sky.texture_handle;
     const kt = j.janet_ckeywordv("texture");
     const tv = j.janet_get(props, kt);
     if (j.janet_checktype(tv, j.JANET_NIL) == 0) {
-        new_texture = readPath(tv, "set-skybox!", ":texture");
-        set_texture = true;
+        if (j.janet_checktype(tv, j.JANET_NUMBER) != 0) {
+            const n = j.janet_unwrap_number(tv);
+            if (!(n >= 1 and @floor(n) == n and n <= std.math.maxInt(u32)))
+                j.janet_panic("fbl.render/set-skybox!: unknown texture handle");
+            const handle: u32 = @intFromFloat(n);
+            const uis = registered_ui orelse j.janet_panic("fbl.render/set-skybox!: UI state unavailable");
+            if (!uis.isTextureHandle(handle))
+                j.janet_panic("fbl.render/set-skybox!: unknown texture handle");
+            texture_handle = handle;
+            set_texture = true;
+            new_texture = null;
+        } else {
+            new_texture = readPath(tv, "set-skybox!", ":texture");
+            texture_handle = null;
+            set_texture = true;
+        }
     }
+    sky.texture_handle = texture_handle;
     const ktop = j.janet_ckeywordv("top");
     if (j.janet_checktype(j.janet_get(props, ktop), j.JANET_NIL) == 0)
         sky.top = readVec3(j.janet_get(props, ktop), "set-skybox!", "top");

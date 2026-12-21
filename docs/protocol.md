@@ -161,8 +161,8 @@ asset. `props` maps these keys:
   transparent pass with depth writes off.
 - `:emissive [r g b]` — emissive color added after lighting.
 - `:roughness n` — specular sharpness from 0 (shiny) to 1 (matte).
-- `:normal-map path`, `:emissive-map path`, `:roughness-map path` —
-  image paths for the material maps.
+- `:albedo-map`, `:normal-map`, `:emissive-map`, `:roughness-map` —
+  image paths or texture handles for the material maps.
 - `:shader handle` — a custom shader from `fbl.render/load-shader!`.
 
 Keys merge; a `false` value clears that key. `clear-material!` drops all
@@ -569,7 +569,8 @@ Release a font handle.
 ### `(fbl.render/load-texture! path)` → handle
 
 Load an image file as a texture and return a texture handle. Use it with
-`fbl.draw/texture!` and `fbl.draw/sprite!`.
+`fbl.draw/texture!`, `fbl.draw/sprite!`, material maps, and skybox
+textures.
 
 ### `(fbl.render/unload-texture! handle)`
 
@@ -577,7 +578,68 @@ Release a texture handle.
 
 ### `(fbl.render/texture-size handle)`
 
-Return a texture handle's pixel size as `[w h]`.
+Return a texture or render texture handle's pixel size as `[w h]`.
+
+### Image handles
+
+Image handles keep pixels in CPU memory as RGBA8. Use them to inspect or
+edit pixel data, or upload them as textures.
+
+- `(fbl.render/load-image! path)` → handle loads an image file.
+- `(fbl.render/unload-image! handle)` releases an image handle.
+- `(fbl.render/image-size handle)` returns `[w h]`.
+- `(fbl.render/image-pixel handle [x y])` returns `[r g b a]` with
+  values from 0 to 255.
+- `(fbl.render/set-image-pixel! handle [x y] color)` writes one pixel.
+  `color` is `[r g b]` or `[r g b a]` with values from 0 to 255.
+
+### `(fbl.render/gen-image! spec)` → image handle
+
+Generate a procedural image. `spec` is a map with `:size [w h]` from 1
+to 2048 per side and `:kind`. Colors are `[r g b]` or `[r g b a]` from 0
+to 255.
+
+- `{:kind :color :color color}` — one solid color.
+- `{:kind :checkered :cells [cx cy] :color-a a :color-b b}` — cell
+  counts are positive integers.
+- `{:kind :gradient-linear :start a :end b :direction degrees}` —
+  direction is 0 to 360.
+- `{:kind :gradient-radial :inner a :outer b :density n}` — density is
+  from 0 to below 1.
+- `{:kind :white-noise :factor n}` — factor is 0 to 1.
+- `{:kind :perlin-noise :offset [x y] :scale n}` — offset is integer
+  pixels, scale is positive.
+- `{:kind :cellular :tile-size n}` — tile size must fit the image.
+- `{:kind :pixels :data bytes}` — an RGBA byte string of exactly
+  `width * height * 4` bytes in row order.
+
+### `(fbl.render/image->texture! image opts?)` → texture handle
+
+Upload an image handle as a texture. `opts` accepts `:filter`
+(`:point`, `:bilinear`, `:trilinear`), `:wrap` (`:repeat`, `:clamp`,
+`:mirror-repeat`, `:mirror-clamp`), and `:mipmaps` (boolean). The source
+image stays owned by the caller.
+
+### `(fbl.render/update-texture! texture image)`
+
+Replace a texture's pixels from an image handle of the same size. The
+texture handle stays valid, so materials and draw calls see the new
+pixels.
+
+### Render textures
+
+Render texture handles are offscreen targets. They also work anywhere a
+texture handle is accepted: `fbl.draw/texture!`, material maps, and
+skybox textures.
+
+- `(fbl.render/create-render-texture! [w h])` → handle creates a target
+  from 1 to 4096 pixels per side.
+- `(fbl.render/unload-render-texture! handle)` releases it.
+- `(fbl.render/set-scene-target! handle)` renders the 3D scene into the
+  render texture until cleared with `(fbl.render/set-scene-target! nil)`.
+  The overlay stays on the viewport, so draw the target with
+  `fbl.draw/texture!` to show it. Internal resolution and
+  post-processing are bypassed while a scene target is set.
 
 ### `(fbl.render/load-cubicmap! image atlas [w h d])`
 
@@ -671,6 +733,31 @@ baked handle is released.
 
 Returns `{:min [x y z] :max [x y z]}` in scene space, or `nil`. Use the
 bounds for instance layouts or camera framing.
+
+### `(fbl.render/mesh-new! props)` → mesh handle
+
+Create a runtime mesh from script data. The handle works as an entity
+`:mesh`, with `fbl.render/mesh-bounds`, and as a `fbl.render/bake!`
+source. `props` is a map:
+
+- `:verts` — required flat XYZ numbers. The length is a multiple of 3,
+  with at most 65,535 vertices.
+- `:tris` — flat triangle indices. When omitted, vertices form
+  consecutive triangles and their count is a multiple of 3.
+- `:normals` — flat XYZ numbers. Smooth per-vertex normals are computed
+  when omitted.
+- `:uvs` — flat UV numbers, two per vertex.
+- `:colors` — flat RGBA bytes from 0 to 255, four per vertex.
+- `:color [r g b]` — albedo tint from 0 to 1 (default white).
+- `:texture path` — optional albedo image path.
+
+### `(fbl.render/mesh-update! handle props)`
+
+Replace a runtime mesh's geometry. `props` accepts the geometry keys of
+`mesh-new!` (`:verts` required, `:tris`, `:normals`, `:uvs`, `:colors`)
+plus optional `:color`. Vertices and triangle counts may change. The
+handle stays valid for entities using it, and an existing albedo texture
+stays attached.
 
 ### `(fbl.render/light-add! props)` → id
 
@@ -774,6 +861,60 @@ Return the current overlay UI scale, default `1`.
 Returns a read-only snapshot of the current viewport, render
 resolution, frame rate cap, and overlay UI scale as
 `{:viewport [w h] :resolution [w h] :fps-cap n :ui-scale n}`.
+
+## Asset preload manifest (`fbl.assets/`)
+
+Queue asset loads by key and poll their progress. The engine loads one
+pending job per frame, so heavy assets do not block startup. On web the
+files still travel inside the bundle; the manifest defers their
+initialization and upload.
+
+Manifest keys are keywords, symbols, or strings of 1 to 128 bytes. A
+descriptor map selects the asset kind:
+
+- `{:kind :gltf :path p}`
+- `{:kind :image :path p}`
+- `{:kind :texture :path p}`
+- `{:kind :font :path p :size n}` — size is optional and defaults to 16.
+- `{:kind :shader :vertex v :fragment f :vertex-es2 v :fragment-es2 f}`
+  — the ES2 paths are optional and used on web builds.
+- `{:kind :sound :path p}` / `{:kind :music :path p}`
+
+### `(fbl.assets/preload! manifest)`
+
+Queue a map of asset keys to descriptors. Duplicate keys or invalid
+descriptors throw before any job is added, so a failed call adds
+nothing.
+
+### `(fbl.assets/request! key descriptor)`
+
+Queue one lazy load job under a new key.
+
+### `(fbl.assets/ready? key)` → bool
+
+Return true when a queued asset has loaded. Unknown keys throw.
+
+### `(fbl.assets/status key)`
+
+Return `:pending`, `:ready`, `:failed`, or `nil` for an unknown key.
+
+### `(fbl.assets/get key)` → handle or nil
+
+Return the loaded handle when ready, `nil` while pending, and throw when
+the load failed. Unknown keys throw.
+
+### `(fbl.assets/progress)`
+
+Return `{:total n :pending n :ready n :failed n}`.
+
+### `(fbl.assets/release! key)` → bool
+
+Unload a ready asset handle and remove its job. Returns true when the
+key existed. Pending and failed jobs are removed without unloading.
+
+### `(fbl.assets/clear!)`
+
+Unload every ready asset and clear the queue.
 
 ## Cameras (`fbl.camera/`)
 
@@ -948,6 +1089,14 @@ Draw one frame of a sprite sheet laid out left to right, top to bottom.
 `cell` is the `[w h]` size of one frame in texture pixels. `pos`,
 `:origin`, and `:scale` (default `1`) use UI units. `opts` also accepts
 `:color` tint and `:rotation` in degrees. Out-of-range frames throw.
+
+### `(fbl.draw/begin-target! handle clear?)` / `(fbl.draw/end-target!)`
+
+Redirect the 2D draw calls queued between them into a render texture
+handle. `clear` is an optional `[r g b]` or `[r g b a]` 0 to 255 color;
+the default is transparent black. Coordinates inside a target use raw
+target pixels and ignore the overlay UI scale. Draw targets do not
+nest.
 
 ## Game loop and lifecycle (`fbl.game/`)
 

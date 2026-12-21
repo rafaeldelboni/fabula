@@ -31,6 +31,9 @@ pub const draw = @import("draw.zig");
 pub const draw_api = @import("draw_api.zig");
 pub const ui = @import("ui.zig");
 pub const ui_api = @import("ui_api.zig");
+pub const texture_api = @import("texture_api.zig");
+pub const preload = @import("preload.zig");
+pub const preload_api = @import("preload_api.zig");
 pub const game_api = @import("game_api.zig");
 pub const camera_api = @import("camera_api.zig");
 pub const light_api = @import("light_api.zig");
@@ -97,6 +100,56 @@ pub const BootOpts = struct {
     main: ?[]const u8 = null,
 };
 
+const PreloadSources = struct {
+    assets: *render_assets.State,
+    ui: *ui.State,
+    effects: *effects.State,
+    audio: *audio.State,
+};
+
+fn preloadLoadError(err: anyerror) preload.LoadError {
+    return if (err == error.OutOfMemory) error.OutOfMemory else error.LoadFailed;
+}
+
+fn preloadLoad(ctx: *anyopaque, job: *const preload.Job) preload.LoadError!u32 {
+    const src: *PreloadSources = @ptrCast(@alignCast(ctx));
+    return switch (job.kind) {
+        .gltf => blk: {
+            const handle = src.assets.load(job.path) catch |err| return preloadLoadError(err);
+            src.assets.retain(handle);
+            break :blk handle;
+        },
+        .image => src.ui.loadImage(job.path) catch |err| return preloadLoadError(err),
+        .texture => src.ui.loadTexture(job.path) catch |err| return preloadLoadError(err),
+        .font => src.ui.loadFont(job.path, job.size) catch |err| return preloadLoadError(err),
+        .shader => blk: {
+            var vs: []const u8 = job.path;
+            var fs: []const u8 = job.aux_path;
+            if (comptime @import("builtin").cpu.arch.isWasm()) {
+                if (job.path_es2.len > 0) vs = job.path_es2;
+                if (job.aux_es2.len > 0) fs = job.aux_es2;
+            }
+            break :blk src.effects.loadShader(vs, fs) catch |err| return preloadLoadError(err);
+        },
+        .sound => src.audio.loadSound(job.path) catch |err| return preloadLoadError(err),
+        .music => src.audio.loadMusic(job.path) catch |err| return preloadLoadError(err),
+    };
+}
+
+fn preloadUnload(ctx: *anyopaque, kind: preload.Kind, handle: u32) void {
+    const src: *PreloadSources = @ptrCast(@alignCast(ctx));
+    switch (kind) {
+        .gltf => src.assets.release(handle),
+        .image => src.ui.unloadImage(handle) catch {},
+        .texture => src.ui.unloadTexture(handle) catch {},
+        .font => src.ui.unloadFont(handle) catch {},
+        .shader => {
+            _ = src.effects.unloadShader(handle);
+        },
+        .sound, .music => src.audio.unload(handle) catch {},
+    }
+}
+
 pub const Engine = struct {
     env: [*c]c.JanetTable,
     // Owned by the engine; cfuns reach them through *_api.
@@ -114,6 +167,8 @@ pub const Engine = struct {
     assets: *render_assets.State,
     lights: *light_api.State,
     effects: *effects.State,
+    preload: *preload.State,
+    preload_ctx: *PreloadSources,
     // Set when the build's features module enables phys/nav; script-only
     // wasm bundles compile with them off and stay jolt/zrecast-free.
     phys: ?*phys_api.State = null,
@@ -209,8 +264,19 @@ pub const Engine = struct {
             fx.deinit();
             fbl.allocator.destroy(fx);
         }
+        const pre = try fbl.allocator.create(preload.State);
+        pre.* = preload.State.init(fbl.allocator);
+        errdefer {
+            preload_api.clearRegistered(pre);
+            pre.deinit();
+            fbl.allocator.destroy(pre);
+        }
+        const pre_ctx = try fbl.allocator.create(PreloadSources);
+        pre_ctx.* = .{ .assets = ra, .ui = uis, .effects = fx, .audio = au };
+        errdefer fbl.allocator.destroy(pre_ctx);
+        pre.setLoader(.{ .ctx = pre_ctx, .load = preloadLoad, .unload = preloadUnload });
         const en = try fbl.allocator.create(ent_api.State);
-        en.* = ent_api.State.init(fbl.allocator, ra, fx);
+        en.* = ent_api.State.init(fbl.allocator, ra, fx, uis);
         errdefer {
             ent_api.clearRegistered(en);
             en.deinit();
@@ -280,8 +346,10 @@ pub const Engine = struct {
             try nav_api.register(env, nv);
         }
         try render_assets_api.register(env, ra);
-        try effects_api.register(env, fx);
+        try effects_api.register(env, fx, uis);
         try ui_api.register(env, uis);
+        try texture_api.register(env, uis);
+        try preload_api.register(env, pre);
         var out_reload: ?*reload.State = null;
         errdefer if (out_reload) |rld| {
             reload.clearRegistered(rld);
@@ -320,11 +388,16 @@ pub const Engine = struct {
                 }
             }
         }
-        const out = Engine{ .env = env, .input = st, .render = rs, .settings = rst, .scene = sc, .audio = au, .storage = ss, .draw = dq, .ui = uis, .game = gm, .cam = cm, .ent = en, .assets = ra, .lights = lg, .effects = fx, .phys = out_phys, .nav = out_nav, .repl = out_repl, .reload = out_reload };
+        const out = Engine{ .env = env, .input = st, .render = rs, .settings = rst, .scene = sc, .audio = au, .storage = ss, .draw = dq, .ui = uis, .game = gm, .cam = cm, .ent = en, .assets = ra, .lights = lg, .effects = fx, .preload = pre, .preload_ctx = pre_ctx, .phys = out_phys, .nav = out_nav, .repl = out_repl, .reload = out_reload };
         return out;
     }
 
     pub fn shutdown(self: Engine) void {
+        preload_api.clearRegistered(self.preload);
+        self.preload.clear();
+        self.preload.deinit();
+        fbl.allocator.destroy(self.preload);
+        fbl.allocator.destroy(self.preload_ctx);
         input_api.clearRegistered(self.input);
         self.input.deinit();
         fbl.allocator.destroy(self.input);
@@ -345,6 +418,7 @@ pub const Engine = struct {
         self.draw.deinit();
         fbl.allocator.destroy(self.draw);
         ui_api.clearRegistered(self.ui);
+        texture_api.clearRegistered(self.ui);
         self.ui.deinit();
         fbl.allocator.destroy(self.ui);
         game_api.clearRegistered(self.game);
@@ -419,6 +493,7 @@ pub const Engine = struct {
             last_error_len = 0;
             try rld.tick(self);
         }
+        _ = self.preload.step();
         self.audio.setListener(.{ .pos = self.cam.pos, .target = self.cam.target, .up = self.cam.up });
         const dt = self.game.scaleDelta(dt_raw);
         const game_result = self.game.tick(self.game.frame, dt);
@@ -1154,6 +1229,15 @@ test "robot-arena HUD and settings use the UI font and runtime UI scale" {
         }
     };
     st.setBakeHooks(.{ .ctx = @ptrCast(st), .bake = B.bake });
+    const M = struct {
+        fn create(_: *anyopaque, _: u32, _: render_assets.MeshData) bool {
+            return true;
+        }
+        fn update(_: *anyopaque, _: u32, _: render_assets.MeshData) bool {
+            return true;
+        }
+    };
+    st.setMeshHooks(.{ .ctx = @ptrCast(st), .create = M.create, .update = M.update });
     const S = struct {
         fn load(_: *anyopaque, _: u32, _: [:0]const u8, _: [:0]const u8) bool {
             return true;
@@ -1184,11 +1268,15 @@ test "robot-arena HUD and settings use the UI font and runtime UI scale" {
     try engine.runFrame(1.0 / 60.0);
     engine.input.endFrame();
     try std.testing.expectEqual(@as(usize, 1), engine.ui.fonts.count());
+    var font_handle: u32 = 0;
+    var font_it = engine.ui.fonts.keyIterator();
+    if (font_it.next()) |key| font_handle = key.*;
+    try std.testing.expect(font_handle != 0);
     var saw_health = false;
     for (engine.draw.items.items) |item| {
         if (item.kind == .text_ex and std.mem.indexOf(u8, item.text, "Health") != null) {
             saw_health = true;
-            try std.testing.expectEqual(@as(u32, 1), item.handle);
+            try std.testing.expectEqual(font_handle, item.handle);
         }
     }
     try std.testing.expect(saw_health);
@@ -1505,6 +1593,15 @@ test "robot-arena enemies blink on damage through the entity material override" 
         }
     };
     st.setBakeHooks(.{ .ctx = @ptrCast(st), .bake = B.bake });
+    const M = struct {
+        fn create(_: *anyopaque, _: u32, _: render_assets.MeshData) bool {
+            return true;
+        }
+        fn update(_: *anyopaque, _: u32, _: render_assets.MeshData) bool {
+            return true;
+        }
+    };
+    st.setMeshHooks(.{ .ctx = @ptrCast(st), .create = M.create, .update = M.update });
     const S = struct {
         fn load(_: *anyopaque, _: u32, _: [:0]const u8, _: [:0]const u8) bool {
             return true;

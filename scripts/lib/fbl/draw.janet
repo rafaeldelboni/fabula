@@ -2,6 +2,12 @@
 # tools/gen-fbl-stubs.janet (zig build gen-stubs). Do not edit by hand:
 # changes are overwritten. A running engine binds the real cfuns to
 # these names at boot; the surface is docs/protocol.md.
+(def begin-target!
+  "(fbl.draw/begin-target! handle clear?)
+
+Redirect subsequent queued 2D draws into a render texture handle from fbl.render/create-render-texture!. Optional clear is an [r g b] or [r g b a] 0-255 color (default transparent black). Coordinates inside the target use raw target pixels and ignore the overlay UI scale. Close it with fbl.draw/end-target!."
+  nil)
+
 (def capsule!
   "(fbl.draw/capsule! pos half-height radius color)
 
@@ -48,6 +54,12 @@ Queue a filled 2D ellipse. center is [x y] and radii is [rx ry] in UI units."
   "(fbl.draw/ellipse-wires! center radii color)
 
 Queue a 2D ellipse outline."
+  nil)
+
+(def end-target!
+  "(fbl.draw/end-target!)
+
+Close the current render texture draw target and return queued 2D draws to the viewport."
   nil)
 
 (def grid!

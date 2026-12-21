@@ -273,6 +273,8 @@ const GltfStore = struct {
     // (material map overrides, skybox panorama), and custom shaders.
     textures: std.StringHashMapUnmanaged(rl.Texture2D) = .empty,
     shaders: std.AutoHashMapUnmanaged(u32, rl.Shader) = .empty,
+    // Script-owned texture/render-texture/image handles (ui_host).
+    ui: ?*UiHost = null,
 
     const LoadedModel = struct {
         model: rl.Model,
@@ -558,6 +560,17 @@ const GltfStore = struct {
         return tex;
     }
 
+    fn textureHandle(self: *GltfStore, handle: u32) ?rl.Texture2D {
+        const ui_host = self.ui orelse return null;
+        return ui_host.textureOf(handle);
+    }
+
+    fn mapTexture(self: *GltfStore, path: ?[]const u8, handle: ?u32) ?rl.Texture2D {
+        if (handle) |h| return self.textureHandle(h);
+        if (path) |p| return self.textureFor(p);
+        return null;
+    }
+
     fn shaderLoad(ctx: *anyopaque, handle: u32, vs: [:0]const u8, fs: [:0]const u8) bool {
         const self: *GltfStore = @ptrCast(@alignCast(ctx));
         const shader = rl.LoadShaderFromMemory(vs.ptr, fs.ptr);
@@ -600,6 +613,152 @@ const GltfStore = struct {
                 model.materials[mi].shader = shader;
             }
         }
+    }
+
+    // --- runtime mesh buffers (mesh-new!/mesh-update!) ---
+
+    fn copyArray(comptime T: type, src: []const T) ?[*]T {
+        if (src.len == 0) return null;
+        const bytes = src.len * @sizeOf(T);
+        const mem = malloc(bytes) orelse return null;
+        const dst: [*]T = @ptrCast(@alignCast(mem));
+        @memcpy(dst[0..src.len], src);
+        return dst;
+    }
+
+    fn zerosF32(count: usize) ?[*]f32 {
+        if (count == 0) return null;
+        const mem = malloc(count * @sizeOf(f32)) orelse return null;
+        const dst: [*]f32 = @ptrCast(@alignCast(mem));
+        @memset(dst[0..count], 0);
+        return dst;
+    }
+
+    fn whiteBytes(count: usize) ?[*]u8 {
+        if (count == 0) return null;
+        const mem = malloc(count) orelse return null;
+        const dst: [*]u8 = @ptrCast(mem);
+        @memset(dst[0..count], 255);
+        return dst;
+    }
+
+    fn freeBuffers(mesh: *rl.Mesh) void {
+        if (mesh.vertices != null) free(mesh.vertices);
+        if (mesh.texcoords != null) free(mesh.texcoords);
+        if (mesh.normals != null) free(mesh.normals);
+        if (mesh.colors != null) free(mesh.colors);
+        if (mesh.indices != null) free(mesh.indices);
+        mesh.vertices = null;
+        mesh.texcoords = null;
+        mesh.normals = null;
+        mesh.colors = null;
+        mesh.indices = null;
+    }
+
+    fn buildRuntimeModel(self: *GltfStore, data: render_assets.MeshData) ?rl.Model {
+        const vcount = data.vertexCount();
+        const triangle_count = if (data.indices) |idx| idx.len / 3 else vcount / 3;
+        var mesh: rl.Mesh = .{
+            .vertexCount = @intCast(vcount),
+            .triangleCount = @intCast(triangle_count),
+        };
+        mesh.vertices = copyArray(f32, data.vertices);
+        mesh.texcoords = if (data.texcoords) |uvs| copyArray(f32, uvs) else zerosF32(vcount * 2);
+        mesh.normals = if (data.normals) |normals| copyArray(f32, normals) else zerosF32(vcount * 3);
+        mesh.colors = if (data.colors) |colors| copyArray(u8, colors) else whiteBytes(vcount * 4);
+        mesh.indices = if (data.indices) |idx| copyArray(u16, idx) else null;
+        if (mesh.vertices == null or mesh.texcoords == null or mesh.normals == null or
+            mesh.colors == null or (data.indices != null and mesh.indices == null))
+        {
+            freeBuffers(&mesh);
+            return null;
+        }
+        rl.UploadMesh(&mesh, true);
+        const model_v = rl.LoadModelFromMesh(mesh);
+        if (!rl.IsModelValid(model_v)) {
+            rl.UnloadModel(model_v);
+            return null;
+        }
+        var model = model_v;
+        model.materials[0].maps[@intCast(rl.MATERIAL_MAP_ALBEDO)].color = tint(data.color);
+        if (data.texture) |path| {
+            const texture = rl.LoadTexture(path.ptr);
+            if (!rl.IsTextureValid(texture)) {
+                rl.UnloadTexture(texture);
+                unloadModel(model);
+                return null;
+            }
+            model.materials[0].maps[@intCast(rl.MATERIAL_MAP_ALBEDO)].texture = texture;
+        }
+        model.materials[0].shader = self.lit;
+        return model;
+    }
+
+    fn meshCreate(ctx: *anyopaque, handle: u32, data: render_assets.MeshData) bool {
+        const self: *GltfStore = @ptrCast(@alignCast(ctx));
+        const model = self.buildRuntimeModel(data) orelse return false;
+        self.models.put(fblAlloc(), handle, LoadedModel.init(model)) catch {
+            unloadModel(model);
+            return false;
+        };
+        return true;
+    }
+
+    fn meshUpdate(ctx: *anyopaque, handle: u32, data: render_assets.MeshData) bool {
+        const self: *GltfStore = @ptrCast(@alignCast(ctx));
+        const entry = self.models.getPtr(handle) orelse return false;
+        const mesh = &entry.model.meshes[0];
+        const vcount = data.vertexCount();
+        const triangle_count = if (data.indices) |idx| idx.len / 3 else vcount / 3;
+        const same_topology = (mesh.indices != null) == (data.indices != null) and
+            @as(usize, @intCast(mesh.vertexCount)) == vcount and
+            @as(usize, @intCast(mesh.triangleCount)) == triangle_count;
+        if (same_topology) {
+            if (data.vertices.len != vcount * 3) return false;
+            @memcpy(mesh.vertices[0 .. vcount * 3], data.vertices);
+            if (data.normals) |normals| {
+                if (mesh.normals == null or normals.len != vcount * 3) return false;
+                @memcpy(mesh.normals[0 .. vcount * 3], normals);
+            }
+            if (data.texcoords) |uvs| {
+                if (mesh.texcoords == null or uvs.len != vcount * 2) return false;
+                @memcpy(mesh.texcoords[0 .. vcount * 2], uvs);
+            }
+            if (data.colors) |colors| {
+                if (mesh.colors == null or colors.len != vcount * 4) return false;
+                @memcpy(mesh.colors[0 .. vcount * 4], colors);
+            }
+            if (data.indices) |idx| {
+                if (mesh.indices == null or idx.len != triangle_count * 3) return false;
+                @memcpy(mesh.indices[0..idx.len], idx);
+            }
+            rl.UpdateMeshBuffer(mesh.*, 0, mesh.vertices, @intCast(vcount * 3 * @sizeOf(f32)), 0);
+            if (mesh.normals != null)
+                rl.UpdateMeshBuffer(mesh.*, 2, mesh.normals, @intCast(vcount * 3 * @sizeOf(f32)), 0);
+            if (mesh.texcoords != null)
+                rl.UpdateMeshBuffer(mesh.*, 1, mesh.texcoords, @intCast(vcount * 2 * @sizeOf(f32)), 0);
+            if (mesh.colors != null)
+                rl.UpdateMeshBuffer(mesh.*, 3, mesh.colors, @intCast(vcount * 4), 0);
+            if (mesh.indices != null)
+                rl.UpdateMeshBuffer(mesh.*, 6, mesh.indices, @intCast(triangle_count * 3 * @sizeOf(u16)), 0);
+            const box = rl.GetMeshBoundingBox(mesh.*);
+            entry.bounds = .{ .{ box.min.x, box.min.y, box.min.z }, .{ box.max.x, box.max.y, box.max.z } };
+            entry.model.materials[0].maps[@intCast(rl.MATERIAL_MAP_ALBEDO)].color = tint(data.color);
+            return true;
+        }
+        const keep_texture = data.texture == null;
+        const old_texture = if (keep_texture)
+            entry.model.materials[0].maps[@intCast(rl.MATERIAL_MAP_ALBEDO)].texture
+        else
+            rl.Texture2D{};
+        const next = self.buildRuntimeModel(data) orelse return false;
+        if (keep_texture and old_texture.id != 0) {
+            next.materials[0].maps[@intCast(rl.MATERIAL_MAP_ALBEDO)].texture = old_texture;
+            entry.model.materials[0].maps[@intCast(rl.MATERIAL_MAP_ALBEDO)].texture.id = 0;
+        }
+        unloadModel(entry.model);
+        entry.* = LoadedModel.init(next);
+        return true;
     }
 
     // --- gen-mesh! hook (raylib GenMesh* behind the harness) ---
@@ -866,14 +1025,17 @@ fn drawMeshMaterial(
                 albedo.color.a = scaleChannel(albedo.color.a, t[3]);
             }
             if (ov.alpha) |a| albedo.color.a = scaleChannel(albedo.color.a, a);
-            if (ov.normal_map) |path| {
-                if (store.textureFor(path)) |tex| maps[rl.MATERIAL_MAP_NORMAL].texture = tex;
+            if (store.mapTexture(ov.albedo_map, ov.albedo_texture)) |tex| {
+                maps[rl.MATERIAL_MAP_ALBEDO].texture = tex;
             }
-            if (ov.roughness_map) |path| {
-                if (store.textureFor(path)) |tex| maps[rl.MATERIAL_MAP_ROUGHNESS].texture = tex;
+            if (store.mapTexture(ov.normal_map, ov.normal_texture)) |tex| {
+                maps[rl.MATERIAL_MAP_NORMAL].texture = tex;
             }
-            if (ov.emissive_map) |path| {
-                if (store.textureFor(path)) |tex| maps[rl.MATERIAL_MAP_EMISSION].texture = tex;
+            if (store.mapTexture(ov.roughness_map, ov.roughness_texture)) |tex| {
+                maps[rl.MATERIAL_MAP_ROUGHNESS].texture = tex;
+            }
+            if (store.mapTexture(ov.emissive_map, ov.emissive_texture)) |tex| {
+                maps[rl.MATERIAL_MAP_EMISSION].texture = tex;
             }
             if (ov.emissive) |c| params.emissive = c;
             if (ov.roughness) |r| {
@@ -1288,9 +1450,14 @@ fn frameOnce(h: *Harness, web_now: f64) void {
     // 3D scene target: internal render texture when a script set a
     // resolution or post-processing needs an offscreen pass. The overlay
     // below stays viewport pixels.
+    const custom_target: ?rl.RenderTexture = if (e.ui.scene_target) |handle|
+        h.ui_host.renderTextureOf(handle)
+    else
+        null;
     const post_custom = if (e.effects.post.shader) |handle| store.shaders.get(handle) else null;
-    var post_active = e.effects.post.enabled() and (post_custom != null or h.fx_post.shader.id != 0);
-    var scene_rt = h.sctl.rt;
+    var post_active = custom_target == null and e.effects.post.enabled() and
+        (post_custom != null or h.fx_post.shader.id != 0);
+    var scene_rt = custom_target orelse h.sctl.rt;
     if (post_active and scene_rt == null) {
         scene_rt = ensurePostRt(h);
         if (scene_rt == null) post_active = false;
@@ -1366,7 +1533,12 @@ fn frameOnce(h: *Harness, web_now: f64) void {
     // Skybox: full-screen background before the 3D pass, behind every mesh.
     const skybox = e.effects.skybox;
     if (skybox.enabled and h.fx_sky.shader.id != 0) {
-        const sky_texture: ?rl.Texture2D = if (skybox.texture) |path| store.textureFor(path) else null;
+        const sky_texture: ?rl.Texture2D = if (skybox.texture_handle) |handle|
+            store.textureHandle(handle)
+        else if (skybox.texture) |path|
+            store.textureFor(path)
+        else
+            null;
         const target_w: f32 = if (scene_rt) |rt| @floatFromInt(rt.texture.width) else @floatFromInt(@max(1, rl.GetScreenWidth()));
         const target_h: f32 = if (scene_rt) |rt| @floatFromInt(rt.texture.height) else @floatFromInt(@max(1, rl.GetScreenHeight()));
         rlDisableDepthTest();
@@ -1437,7 +1609,7 @@ fn frameOnce(h: *Harness, web_now: f64) void {
             .plane => rl.DrawPlane(toV3(item.pos), .{ .x = item.params[0] * 2, .y = item.params[1] * 2 }, col),
             .grid => rl.DrawGrid(item.pixels[0], item.params[0]),
             .line => rl.DrawLine3D(toV3(item.pos), toV3(item.params), col),
-            .text, .text_ex, .texture, .circle_wires, .circle, .ellipse, .ellipse_wires, .line2d, .triangle, .triangle_wires, .polygon, .polygon_wires, .spline, .rectangle, .rectangle_wires => {}, // 2D overlay pass below
+            .text, .text_ex, .texture, .circle_wires, .circle, .ellipse, .ellipse_wires, .line2d, .triangle, .triangle_wires, .polygon, .polygon_wires, .spline, .rectangle, .rectangle_wires, .target_begin, .target_end => {}, // 2D overlay pass below
         }
     }
     rl.EndMode3D();
@@ -1445,28 +1617,30 @@ fn frameOnce(h: *Harness, web_now: f64) void {
 
     if (scene_rt) |rt| {
         rl.EndTextureMode();
-        const vw: f32 = @floatFromInt(rl.GetScreenWidth());
-        const vh: f32 = @floatFromInt(rl.GetScreenHeight());
-        if (post_active) {
-            h.fx_post.draw(rt, e.effects.post, vw, vh, post_custom);
-        } else {
-            // GL textures draw bottom-up: the source rect flips row order.
-            const tw: f32 = @floatFromInt(rt.texture.width);
-            const th: f32 = @floatFromInt(rt.texture.height);
-            const scale = @min(vw / tw, vh / th);
-            rl.DrawTexturePro(
-                rt.texture,
-                .{ .x = 0, .y = 0, .width = tw, .height = -th },
-                .{
-                    .x = (vw - tw * scale) / 2,
-                    .y = (vh - th * scale) / 2,
-                    .width = tw * scale,
-                    .height = th * scale,
-                },
-                .{ .x = 0, .y = 0 },
-                0,
-                rl.WHITE,
-            );
+        if (custom_target == null) {
+            const vw: f32 = @floatFromInt(rl.GetScreenWidth());
+            const vh: f32 = @floatFromInt(rl.GetScreenHeight());
+            if (post_active) {
+                h.fx_post.draw(rt, e.effects.post, vw, vh, post_custom);
+            } else {
+                // GL textures draw bottom-up: the source rect flips row order.
+                const tw: f32 = @floatFromInt(rt.texture.width);
+                const th: f32 = @floatFromInt(rt.texture.height);
+                const scale = @min(vw / tw, vh / th);
+                rl.DrawTexturePro(
+                    rt.texture,
+                    .{ .x = 0, .y = 0, .width = tw, .height = -th },
+                    .{
+                        .x = (vw - tw * scale) / 2,
+                        .y = (vh - th * scale) / 2,
+                        .width = tw * scale,
+                        .height = th * scale,
+                    },
+                    .{ .x = 0, .y = 0 },
+                    0,
+                    rl.WHITE,
+                );
+            }
         }
     }
 
@@ -1488,9 +1662,26 @@ fn frameOnce(h: *Harness, web_now: f64) void {
     e.render.setMeshes(@intCast(drawn));
 
     // 2D overlay pass.
+    var target_open = false;
     for (e.draw.items.items) |item| {
         const col = toColor(item.color);
         switch (item.kind) {
+            .target_begin => {
+                if (target_open) rl.EndTextureMode();
+                if (h.ui_host.renderTextureOf(item.handle)) |rt| {
+                    rl.BeginTextureMode(rt);
+                    rl.ClearBackground(col);
+                    target_open = true;
+                } else {
+                    target_open = false;
+                }
+            },
+            .target_end => {
+                if (target_open) {
+                    rl.EndTextureMode();
+                    target_open = false;
+                }
+            },
             .text => rl.DrawText(item.text.ptr, item.pixels[0], item.pixels[1], item.pixels[2], col),
             .text_ex => {
                 const font = if (item.handle == 0)
@@ -1500,7 +1691,7 @@ fn frameOnce(h: *Harness, web_now: f64) void {
                 rl.DrawTextEx(font, item.text.ptr, .{ .x = item.pos[0], .y = item.pos[1] }, item.params[0], item.params[1], col);
             },
             .texture => {
-                const texture = h.ui_host.textures.get(item.handle) orelse continue;
+                const texture = h.ui_host.textureOf(item.handle) orelse continue;
                 const src: rl.Rectangle = if (item.src[2] > 0)
                     .{ .x = item.src[0], .y = item.src[1], .width = item.src[2], .height = item.src[3] }
                 else
@@ -1571,6 +1762,7 @@ fn frameOnce(h: *Harness, web_now: f64) void {
             else => {},
         }
     }
+    if (target_open) rl.EndTextureMode();
 
     const measured_fps: i32 = if (is_web and h.sctl.web_fps > 0) h.sctl.web_fps else @intCast(@max(0, rl.GetFPS()));
     if (opts.show_fps or fpsDebugEnabled()) {
@@ -1670,6 +1862,7 @@ pub fn run(opts: Opts) !void {
     const ui_host = try fblAlloc().create(UiHost);
     ui_host.* = UiHost.init();
     owned_ui = ui_host;
+    store.ui = ui_host;
     e.ui.setHooks(ui_host.hooks());
     e.assets.setLoader(.{
         .ctx = @ptrCast(store),
@@ -1687,6 +1880,11 @@ pub fn run(opts: Opts) !void {
     });
     e.assets.setGenHooks(.{ .ctx = @ptrCast(store), .gen = GltfStore.gen });
     e.assets.setBakeHooks(.{ .ctx = @ptrCast(store), .bake = GltfStore.bake });
+    e.assets.setMeshHooks(.{
+        .ctx = @ptrCast(store),
+        .create = GltfStore.meshCreate,
+        .update = GltfStore.meshUpdate,
+    });
     e.assets.cubicmap_loader = .{ .ctx = @ptrCast(store), .load = GltfStore.loadCubicmap };
     e.effects.setHooks(.{
         .ctx = @ptrCast(store),
