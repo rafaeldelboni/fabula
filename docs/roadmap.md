@@ -461,9 +461,18 @@ If possible always improve robot-arena with new features
 - [x] Physics gameplay hooks: contact and trigger events, sensors,
       collision layers and filters, joints, shape casts, filtered
       raycasts, more shapes, body rotation setter.
-- [ ] Asset pipeline beyond glTF: Image and Texture handles, render
+- [x] Asset pipeline beyond glTF: Image and Texture handles, render
       textures, runtime mesh buffers, procedural textures, lazy/async
-      loading with a preload manifest.
+      loading with a preload manifest. (2026-12-20; `src/ui.zig` +
+      `src/texture_api.zig` add image/procedural image/texture-from-image
+      handles and render textures, `fbl.draw/begin-target!`/`end-target!`
+      and `set-scene-target!`; `src/render_assets.zig` +
+      `src/render_assets_api.zig` add `mesh-new!`/`mesh-update!` dynamic
+      buffers; `src/preload.zig` + `src/preload_api.zig` add the
+      `fbl.assets` manifest queue stepped one job per frame; material
+      maps and skyboxes accept texture handles; `examples/asset-demo`;
+      Robot Arena got a procedural shock-pad texture, animated runtime
+      mesh pad, and render-texture radar; details in docs/journal.md)
 - [ ] Entity and scene gameplay basics: entity query by origin/tag,
       gameplay transform hierarchy, events, prefab spawn helper,
       serialization.

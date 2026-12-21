@@ -3,6 +3,11 @@
 example animation-demo "Animation Demo" "Per-entity clips, crossfades, events, speed control, and morph targets" 0 script \
     --preload-file assets/examples/robot.glb@/assets/examples/robot.glb \
     --preload-file assets/examples/morph.glb@/assets/examples/morph.glb
+example asset-demo "Asset Demo" "Image handles, procedural textures, runtime mesh buffers, render textures, and a preload manifest" 0 script \
+    --preload-file assets/examples/robot.glb@/assets/examples/robot.glb \
+    --preload-file assets/ui@/assets/ui \
+    --preload-file examples/ui-demo/assets/sprites.png@/examples/ui-demo/assets/sprites.png \
+    --preload-file examples/robot-arena/assets/floor.png@/examples/robot-arena/assets/floor.png
 example audio-demo "Audio Demo" "Sounds, positional playback, music streaming, and volume/pitch/pan from Janet" 0 script \
     --preload-file examples/audio-demo/assets@/examples/audio-demo/assets
 example batch-view "Batch Viewer" "Static geometry batching reduces 528 objects to two draw calls per frame" 0 script \

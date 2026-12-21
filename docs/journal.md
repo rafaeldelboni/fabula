@@ -3576,3 +3576,50 @@ Agents read this first; the latest entry is the current truth.
   of bounds`, `memory access out of bounds`, `unreachable`) and how to
   raise the stack. All 20 examples booted in headless Chromium with no
   wasm traps.
+
+- 2026-12-20 — Phase 7 asset pipeline beyond glTF. `src/ui.zig` now
+  tracks image handles (RGBA8 CPU pixels), textures, render textures,
+  and a scene target alongside fonts/textures; `src/ui_host.zig` owns
+  the raylib Image/Texture2D/RenderTexture objects and hooks for load,
+  procedural generation (`color`, `checkered`, `gradient-linear`,
+  `gradient-radial`, `white-noise`, `perlin-noise`, `cellular`,
+  `pixels`), pixel read/write, texture-from-image with filter/wrap/
+  mipmap options, texture refresh, and render texture create/unload.
+  New `src/texture_api.zig` exposes `fbl.render/load-image!`,
+  `unload-image!`, `image-size`, `gen-image!`, `image-pixel`,
+  `set-image-pixel!`, `image->texture!`, `update-texture!`,
+  `create-render-texture!`, `unload-render-texture!`, and
+  `set-scene-target!`. `fbl.draw/begin-target!`/`end-target!` queue 2D
+  draws into a render texture; draws inside a target use raw target
+  pixels and ignore the overlay UI scale, and the host closes an open
+  target safely after the last overlay item. `set-scene-target!` renders
+  the 3D scene into a render texture and bypasses resolution/post
+  processing. Runtime mesh buffers: `fbl.render/mesh-new!` and
+  `mesh-update!` accept flat XYZ verts, triangle indices, normals (smooth
+  normals computed when omitted), UVs, RGBA vertex colors, tint, and an
+  optional texture; the host updates same-size dynamic VBOs in place via
+  `UpdateMeshBuffer` and rebuilds the model on topology changes, keeping
+  the albedo texture and the handle valid. Material map overrides
+  (`:albedo-map`, `:normal-map`, `:emissive-map`, `:roughness-map`) and
+  `set-skybox!` now accept texture handles as well as paths. Lazy
+  loading: new `src/preload.zig` + `src/preload_api.zig` add the
+  `fbl.assets` namespace (`preload!`, `request!`, `ready?`, `status`,
+  `get`, `progress`, `release!`, `clear!`) with descriptors for gltf,
+  image, texture, font, shader, sound, and music; the engine steps one
+  pending job per frame before updates, keeps glTF handles pinned with a
+  retain, unloads handles on release/clear, and validates manifests
+  atomically. Added `examples/asset-demo` (manifest-loaded robot, font,
+  sprite image, and floor texture; animated procedural pixel texture on
+  a cube; animated runtime mesh wave grid; a 2D render-texture target
+  drawn on the HUD; lazy font request on L) wired into the catalog,
+  native launcher, web bundles, and README table. Robot Arena now uses
+  a procedural radial texture and animated runtime mesh surface for the
+  shock pad, and a render-texture radar minimap in the HUD; the existing
+  pad sensor and combat logic are unchanged. Gates: `scripts/check`
+  (fmt, engine tests 169, ReleaseSafe native, all 21 wasm example
+  bundles, web guard), native asset-demo screenshot, native Robot Arena
+  screenshot, and `scripts/example-index check`. Deferred: async file
+  fetch on web (files still preload in the bundle and the manifest
+  defers initialization/upload), image drawing operations beyond pixel
+  edits, and mesh update of material texture path (use a material map
+  override for swapping textures at runtime).

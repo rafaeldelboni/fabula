@@ -14,6 +14,70 @@ pub const TextureEntry = struct {
     height: f32,
 };
 
+pub const ImageEntry = struct {
+    width: u32,
+    height: u32,
+};
+
+pub const RenderTextureEntry = struct {
+    width: u32,
+    height: u32,
+};
+
+pub const Filter = enum { point, bilinear, trilinear };
+pub const Wrap = enum { repeat, clamp, mirror_repeat, mirror_clamp };
+
+pub const TextureOptions = struct {
+    filter: Filter = .bilinear,
+    wrap: Wrap = .repeat,
+    mipmaps: bool = false,
+};
+
+pub const ImageKind = enum {
+    color,
+    checkered,
+    gradient_linear,
+    gradient_radial,
+    white_noise,
+    perlin_noise,
+    cellular,
+    pixels,
+};
+
+pub const max_image_dim: i32 = 2048;
+pub const max_render_texture_dim: i32 = 4096;
+
+pub const ImageSpec = struct {
+    kind: ImageKind,
+    width: i32 = 0,
+    height: i32 = 0,
+    start: [4]u8 = .{ 255, 255, 255, 255 },
+    end: [4]u8 = .{ 0, 0, 0, 255 },
+    cells: [2]i32 = .{ 8, 8 },
+    direction: i32 = 0,
+    density: f32 = 0.5,
+    factor: f32 = 0.5,
+    offset: [2]i32 = .{ 0, 0 },
+    scale: f32 = 1,
+    tile_size: i32 = 8,
+    pixels: []const u8 = &.{},
+
+    pub fn valid(self: ImageSpec) bool {
+        if (self.width < 1 or self.height < 1) return false;
+        if (self.width > max_image_dim or self.height > max_image_dim) return false;
+        return switch (self.kind) {
+            .color => true,
+            .checkered => self.cells[0] > 0 and self.cells[1] > 0,
+            .gradient_linear => true,
+            .gradient_radial => std.math.isFinite(self.density) and self.density >= 0 and self.density < 1,
+            .white_noise => std.math.isFinite(self.factor) and self.factor >= 0 and self.factor <= 1,
+            .perlin_noise => std.math.isFinite(self.scale) and self.scale > 0,
+            .cellular => self.tile_size > 0 and self.tile_size <= self.width and self.tile_size <= self.height,
+            .pixels => self.pixels.len == @as(usize, @intCast(self.width)) * @as(usize, @intCast(self.height)) * 4,
+        };
+    }
+};
+
 pub const Hooks = struct {
     ctx: *anyopaque,
     load_font: *const fn (ctx: *anyopaque, handle: u32, path: [:0]const u8, size: f32) bool,
@@ -24,6 +88,15 @@ pub const Hooks = struct {
     // spacing. Returns [width height]; height includes the font's line
     // extent for the requested size.
     measure: *const fn (ctx: *anyopaque, font: u32, text: []const u8, size: f32, spacing: f32) [2]f32,
+    load_image: ?*const fn (ctx: *anyopaque, handle: u32, path: [:0]const u8, out_size: *[2]u32) bool = null,
+    unload_image: ?*const fn (ctx: *anyopaque, handle: u32) void = null,
+    gen_image: ?*const fn (ctx: *anyopaque, handle: u32, spec: ImageSpec, out_size: *[2]u32) bool = null,
+    image_pixel: ?*const fn (ctx: *anyopaque, handle: u32, x: u32, y: u32) ?[4]u8 = null,
+    set_image_pixel: ?*const fn (ctx: *anyopaque, handle: u32, x: u32, y: u32, color: [4]u8) bool = null,
+    texture_from_image: ?*const fn (ctx: *anyopaque, handle: u32, image: u32, opts: TextureOptions) bool = null,
+    update_texture: ?*const fn (ctx: *anyopaque, handle: u32, image: u32) bool = null,
+    create_render_texture: ?*const fn (ctx: *anyopaque, handle: u32, w: u32, h: u32) bool = null,
+    unload_render_texture: ?*const fn (ctx: *anyopaque, handle: u32) void = null,
 };
 
 pub const LoadError = error{ UiUnavailable, LoadFailed, InvalidArg, OutOfMemory };
@@ -61,8 +134,11 @@ pub const State = struct {
     hooks: ?Hooks = null,
     fonts: std.AutoHashMapUnmanaged(u32, FontEntry) = .empty,
     textures: std.AutoHashMapUnmanaged(u32, TextureEntry) = .empty,
+    images: std.AutoHashMapUnmanaged(u32, ImageEntry) = .empty,
+    render_textures: std.AutoHashMapUnmanaged(u32, RenderTextureEntry) = .empty,
     next_handle: u32 = 1,
     ui_scale: f32 = 1,
+    scene_target: ?u32 = null,
 
     pub fn init(allocator: std.mem.Allocator) State {
         return .{ .allocator = allocator };
@@ -88,9 +164,19 @@ pub const State = struct {
             while (fonts.next()) |handle| h.unload_font(h.ctx, handle.*);
             var textures = self.textures.keyIterator();
             while (textures.next()) |handle| h.unload_texture(h.ctx, handle.*);
+            if (h.unload_image) |unload| {
+                var images = self.images.keyIterator();
+                while (images.next()) |handle| unload(h.ctx, handle.*);
+            }
+            if (h.unload_render_texture) |unload| {
+                var rts = self.render_textures.keyIterator();
+                while (rts.next()) |handle| unload(h.ctx, handle.*);
+            }
         }
         self.fonts.deinit(self.allocator);
         self.textures.deinit(self.allocator);
+        self.images.deinit(self.allocator);
+        self.render_textures.deinit(self.allocator);
         self.* = undefined;
     }
 
@@ -139,13 +225,136 @@ pub const State = struct {
         h.unload_texture(h.ctx, handle);
     }
 
+    pub fn loadImage(self: *State, path: [:0]const u8) LoadError!u32 {
+        const h = self.hooks orelse return error.UiUnavailable;
+        const load = h.load_image orelse return error.UiUnavailable;
+        const handle = try self.nextHandle();
+        self.images.ensureUnusedCapacity(self.allocator, 1) catch return error.OutOfMemory;
+        var size: [2]u32 = .{ 0, 0 };
+        if (!load(h.ctx, handle, path, &size)) return error.LoadFailed;
+        if (size[0] == 0 or size[1] == 0 or size[0] > max_image_dim or size[1] > max_image_dim) {
+            if (h.unload_image) |unload| unload(h.ctx, handle);
+            return error.LoadFailed;
+        }
+        self.images.putAssumeCapacityNoClobber(handle, .{ .width = size[0], .height = size[1] });
+        self.next_handle += 1;
+        return handle;
+    }
+
+    pub fn unloadImage(self: *State, handle: u32) OpError!void {
+        const h = self.hooks orelse return error.UiUnavailable;
+        const removed = self.images.fetchRemove(handle) orelse return error.UnknownHandle;
+        _ = removed;
+        if (h.unload_image) |unload| unload(h.ctx, handle);
+    }
+
+    pub fn genImage(self: *State, spec: ImageSpec) LoadError!u32 {
+        if (!spec.valid()) return error.InvalidArg;
+        const h = self.hooks orelse return error.UiUnavailable;
+        const gen = h.gen_image orelse return error.UiUnavailable;
+        const handle = try self.nextHandle();
+        self.images.ensureUnusedCapacity(self.allocator, 1) catch return error.OutOfMemory;
+        var size: [2]u32 = .{ @intCast(spec.width), @intCast(spec.height) };
+        if (!gen(h.ctx, handle, spec, &size)) return error.LoadFailed;
+        if (size[0] == 0 or size[1] == 0) {
+            if (h.unload_image) |unload| unload(h.ctx, handle);
+            return error.LoadFailed;
+        }
+        self.images.putAssumeCapacityNoClobber(handle, .{ .width = size[0], .height = size[1] });
+        self.next_handle += 1;
+        return handle;
+    }
+
+    pub fn imageSize(self: *const State, handle: u32) ?[2]u32 {
+        const entry = self.images.get(handle) orelse return null;
+        return .{ entry.width, entry.height };
+    }
+
+    pub fn imagePixel(self: *const State, handle: u32, x: u32, y: u32) OpError![4]u8 {
+        const entry = self.images.get(handle) orelse return error.UnknownHandle;
+        if (x >= entry.width or y >= entry.height) return error.InvalidArg;
+        const h = self.hooks orelse return error.UiUnavailable;
+        const pixel = h.image_pixel orelse return error.UiUnavailable;
+        return pixel(h.ctx, handle, x, y) orelse error.InvalidArg;
+    }
+
+    pub fn setImagePixel(self: *State, handle: u32, x: u32, y: u32, color: [4]u8) OpError!void {
+        const entry = self.images.get(handle) orelse return error.UnknownHandle;
+        if (x >= entry.width or y >= entry.height) return error.InvalidArg;
+        const h = self.hooks orelse return error.UiUnavailable;
+        const set = h.set_image_pixel orelse return error.UiUnavailable;
+        if (!set(h.ctx, handle, x, y, color)) return error.InvalidArg;
+    }
+
+    pub fn imageToTexture(self: *State, image: u32, opts: TextureOptions) LoadError!u32 {
+        const entry = self.images.get(image) orelse return error.InvalidArg;
+        const h = self.hooks orelse return error.UiUnavailable;
+        const create = h.texture_from_image orelse return error.UiUnavailable;
+        const handle = try self.nextHandle();
+        self.textures.ensureUnusedCapacity(self.allocator, 1) catch return error.OutOfMemory;
+        if (!create(h.ctx, handle, image, opts)) return error.LoadFailed;
+        self.textures.putAssumeCapacityNoClobber(handle, .{
+            .width = @floatFromInt(entry.width),
+            .height = @floatFromInt(entry.height),
+        });
+        self.next_handle += 1;
+        return handle;
+    }
+
+    pub fn updateTexture(self: *State, handle: u32, image: u32) OpError!void {
+        const tex = self.textures.get(handle) orelse
+            return if (self.render_textures.contains(handle)) error.InvalidArg else error.UnknownHandle;
+        const img = self.images.get(image) orelse return error.UnknownHandle;
+        if (tex.width != @as(f32, @floatFromInt(img.width)) or
+            tex.height != @as(f32, @floatFromInt(img.height))) return error.InvalidArg;
+        const h = self.hooks orelse return error.UiUnavailable;
+        const update = h.update_texture orelse return error.UiUnavailable;
+        if (!update(h.ctx, handle, image)) return error.InvalidArg;
+    }
+
+    pub fn createRenderTexture(self: *State, w: u32, h: u32) LoadError!u32 {
+        if (w < 1 or h < 1 or w > max_render_texture_dim or h > max_render_texture_dim) return error.InvalidArg;
+        const hooks = self.hooks orelse return error.UiUnavailable;
+        const create = hooks.create_render_texture orelse return error.UiUnavailable;
+        const handle = try self.nextHandle();
+        self.render_textures.ensureUnusedCapacity(self.allocator, 1) catch return error.OutOfMemory;
+        if (!create(hooks.ctx, handle, w, h)) return error.LoadFailed;
+        self.render_textures.putAssumeCapacityNoClobber(handle, .{ .width = w, .height = h });
+        self.next_handle += 1;
+        return handle;
+    }
+
+    pub fn unloadRenderTexture(self: *State, handle: u32) OpError!void {
+        const h = self.hooks orelse return error.UiUnavailable;
+        const removed = self.render_textures.fetchRemove(handle) orelse return error.UnknownHandle;
+        _ = removed;
+        if (self.scene_target == handle) self.scene_target = null;
+        if (h.unload_render_texture) |unload| unload(h.ctx, handle);
+    }
+
+    pub fn setSceneTarget(self: *State, handle: ?u32) OpError!void {
+        if (handle) |id| {
+            if (!self.render_textures.contains(id)) return error.UnknownHandle;
+        }
+        self.scene_target = handle;
+    }
+
     pub fn fontExists(self: *const State, handle: u32) bool {
         return handle == 0 or self.fonts.contains(handle);
     }
 
     pub fn textureSize(self: *const State, handle: u32) ?[2]f32 {
-        const entry = self.textures.get(handle) orelse return null;
-        return .{ entry.width, entry.height };
+        if (self.textures.get(handle)) |entry| return .{ entry.width, entry.height };
+        const rt = self.render_textures.get(handle) orelse return null;
+        return .{ @floatFromInt(rt.width), @floatFromInt(rt.height) };
+    }
+
+    pub fn isTextureHandle(self: *const State, handle: u32) bool {
+        return self.textures.contains(handle) or self.render_textures.contains(handle);
+    }
+
+    pub fn isRenderTexture(self: *const State, handle: u32) bool {
+        return self.render_textures.contains(handle);
     }
 
     pub fn measure(self: *const State, font: u32, text: []const u8, size: f32, spacing: f32) [2]f32 {
@@ -297,8 +506,11 @@ pub const TestHooks = struct {
     loaded_texture: ?u32 = null,
     unloaded_font: ?u32 = null,
     unloaded_texture: ?u32 = null,
+    unloaded_image: ?u32 = null,
+    unloaded_rt: ?u32 = null,
     fail_font: bool = false,
     fail_texture: bool = false,
+    fail_image: bool = false,
     char_width: f32 = 8,
     line_height: f32 = 10,
 
@@ -310,6 +522,15 @@ pub const TestHooks = struct {
             .load_texture = loadTexture,
             .unload_texture = unloadTexture,
             .measure = measure,
+            .load_image = loadImage,
+            .unload_image = unloadImage,
+            .gen_image = genImage,
+            .image_pixel = imagePixel,
+            .set_image_pixel = setImagePixel,
+            .texture_from_image = textureFromImage,
+            .update_texture = updateTexture,
+            .create_render_texture = createRenderTexture,
+            .unload_render_texture = unloadRenderTexture,
         };
     }
 
@@ -342,6 +563,49 @@ pub const TestHooks = struct {
     fn measure(ctx: *anyopaque, _: u32, text: []const u8, _: f32, _: f32) [2]f32 {
         const self: *TestHooks = @ptrCast(@alignCast(ctx));
         return .{ @as(f32, @floatFromInt(utf8Count(text))) * self.char_width, self.line_height };
+    }
+
+    fn loadImage(ctx: *anyopaque, handle: u32, path: [:0]const u8, out_size: *[2]u32) bool {
+        const self: *TestHooks = @ptrCast(@alignCast(ctx));
+        if (self.fail_image or std.mem.endsWith(u8, path, "missing.png")) return false;
+        self.loaded_texture = handle;
+        out_size.* = .{ 64, 32 };
+        return true;
+    }
+
+    fn unloadImage(ctx: *anyopaque, handle: u32) void {
+        const self: *TestHooks = @ptrCast(@alignCast(ctx));
+        self.unloaded_image = handle;
+    }
+
+    fn genImage(_: *anyopaque, _: u32, spec: ImageSpec, out_size: *[2]u32) bool {
+        out_size.* = .{ @intCast(spec.width), @intCast(spec.height) };
+        return true;
+    }
+
+    fn imagePixel(_: *anyopaque, _: u32, _: u32, _: u32) ?[4]u8 {
+        return .{ 10, 20, 30, 255 };
+    }
+
+    fn setImagePixel(_: *anyopaque, _: u32, _: u32, _: u32, _: [4]u8) bool {
+        return true;
+    }
+
+    fn textureFromImage(_: *anyopaque, _: u32, _: u32, _: TextureOptions) bool {
+        return true;
+    }
+
+    fn updateTexture(_: *anyopaque, _: u32, _: u32) bool {
+        return true;
+    }
+
+    fn createRenderTexture(_: *anyopaque, _: u32, _: u32, _: u32) bool {
+        return true;
+    }
+
+    fn unloadRenderTexture(ctx: *anyopaque, handle: u32) void {
+        const self: *TestHooks = @ptrCast(@alignCast(ctx));
+        self.unloaded_rt = handle;
     }
 };
 

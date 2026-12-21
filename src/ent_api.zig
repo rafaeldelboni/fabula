@@ -5,6 +5,7 @@ const jz = @import("jz.zig");
 const ecs = @import("ecs.zig");
 const render_assets = @import("render_assets.zig");
 const effects = @import("effects.zig");
+const ui = @import("ui.zig");
 const animation = @import("animation.zig");
 
 // The fbl.ent/ cfuns (docs/protocol.md ent/): data-first entities over
@@ -30,7 +31,7 @@ pub fn register(env: [*c]j.JanetTable, s: *State) fbl.Error!void {
     j.janet_def(mod, "get-scale", j.janet_wrap_cfunction(&cfunGetScale), "(fbl.ent/get-scale id) -> [x y z]");
     j.janet_def(mod, "set-tint!", j.janet_wrap_cfunction(&cfunSetTint), "(fbl.ent/set-tint! id color)\n\nMultiply an entity's material albedo by color [r g b] or [r g b a] (floats 0-1). The alpha channel also enables alpha blending when below 1.");
     j.janet_def(mod, "get-tint", j.janet_wrap_cfunction(&cfunGetTint), "(fbl.ent/get-tint id) -> [r g b a]\n\nReturn the entity's material tint (default [1 1 1 1]).");
-    j.janet_def(mod, "set-material!", j.janet_wrap_cfunction(&cfunSetMaterial), "(fbl.ent/set-material! id props)\n\nOverride an entity's material per draw. props merges keys: :tint [r g b a], :alpha n, :emissive [r g b], :roughness n (0 shiny to 1 matte), :normal-map path, :emissive-map path, :roughness-map path, and :shader handle. A false value clears that key.");
+    j.janet_def(mod, "set-material!", j.janet_wrap_cfunction(&cfunSetMaterial), "(fbl.ent/set-material! id props)\n\nOverride an entity's material per draw. props merges keys: :tint [r g b a], :alpha n, :emissive [r g b], :roughness n (0 shiny to 1 matte), :albedo-map / :normal-map / :emissive-map / :roughness-map (image path or texture handle), and :shader handle. A false value clears that key.");
     j.janet_def(mod, "clear-material!", j.janet_wrap_cfunction(&cfunClearMaterial), "(fbl.ent/clear-material! id)\n\nDrop every material override on an entity.");
     j.janet_def(mod, "data", j.janet_wrap_cfunction(&cfunData), "(fbl.ent/data id)\n\nThe per-entity mutable table (FSM state, timers, counters). Engine-owned; seeded from the spawn props' script keys. Keep immutable values inside and swap whole values — no per-frame allocation. Unknown ids throw.");
     j.janet_def(mod, "anim-play!", j.janet_wrap_cfunction(&cfunAnimPlay), "(fbl.ent/anim-play! entity clip opts?)\n\nStart a clip on one entity. opts: :loop bool (default false), :speed number (default keeps current, starts at 1), :fade seconds (crossfade from the current clip, default 0), :start seconds (default 0). A one-shot clip holds its final pose.");
@@ -58,15 +59,22 @@ pub const MaterialOverride = struct {
     alpha: ?f32 = null,
     emissive: ?[3]f32 = null,
     roughness: ?f32 = null,
+    albedo_map: ?[]u8 = null,
+    albedo_texture: ?u32 = null,
     normal_map: ?[]u8 = null,
+    normal_texture: ?u32 = null,
     emissive_map: ?[]u8 = null,
+    emissive_texture: ?u32 = null,
     roughness_map: ?[]u8 = null,
+    roughness_texture: ?u32 = null,
     shader: ?u32 = null,
 
     pub fn isEmpty(self: *const MaterialOverride) bool {
         return self.tint == null and self.alpha == null and self.emissive == null and
-            self.roughness == null and self.normal_map == null and self.emissive_map == null and
-            self.roughness_map == null and self.shader == null;
+            self.roughness == null and self.albedo_map == null and self.albedo_texture == null and
+            self.normal_map == null and self.normal_texture == null and
+            self.emissive_map == null and self.emissive_texture == null and
+            self.roughness_map == null and self.roughness_texture == null and self.shader == null;
     }
 
     pub fn effectiveAlpha(self: *const MaterialOverride) f32 {
@@ -76,6 +84,7 @@ pub const MaterialOverride = struct {
 };
 
 fn freeOverride(allocator: std.mem.Allocator, m: *const MaterialOverride) void {
+    if (m.albedo_map) |p| allocator.free(p);
     if (m.normal_map) |p| allocator.free(p);
     if (m.emissive_map) |p| allocator.free(p);
     if (m.roughness_map) |p| allocator.free(p);
@@ -87,6 +96,7 @@ pub const State = struct {
     // Wired at boot (engine owns both): mesh handle bookkeeping.
     assets: *render_assets.State,
     effects_state: *effects.State,
+    ui_state: *ui.State,
     // entity id -> per-entity material override
     materials: std.AutoHashMapUnmanaged(u32, MaterialOverride) = .empty,
     // Optional teardown hook, set by phys_api: entity destruction also
@@ -99,12 +109,18 @@ pub const State = struct {
     mesh_revision: u64 = 0,
     animations: animation.State,
 
-    pub fn init(allocator: std.mem.Allocator, assets: *render_assets.State, effects_state: *effects.State) State {
+    pub fn init(
+        allocator: std.mem.Allocator,
+        assets: *render_assets.State,
+        effects_state: *effects.State,
+        ui_state: *ui.State,
+    ) State {
         return .{
             .allocator = allocator,
             .store = ecs.Store.init(allocator),
             .assets = assets,
             .effects_state = effects_state,
+            .ui_state = ui_state,
             .animations = animation.State.init(allocator),
         };
     }
@@ -416,6 +432,45 @@ fn setOwnedPath(st: *State, field: *?[]u8, value: ?[]const u8, comptime fname: [
     field.* = next;
 }
 
+const MapValue = union(enum) { path: []const u8, texture: u32 };
+
+fn readMapValue(st: *State, v: j.Janet, comptime fname: []const u8, what: []const u8) MapValue {
+    if (j.janet_checktype(v, j.JANET_NUMBER) != 0) {
+        const n = j.janet_unwrap_number(v);
+        if (!(n >= 1 and @floor(n) == n and n <= std.math.maxInt(u32)))
+            fbl.panicFmt(&msg_buf, "fbl.ent/{s}: unknown texture handle for :{s}", .{ fname, what });
+        const handle: u32 = @intFromFloat(n);
+        if (!st.ui_state.isTextureHandle(handle))
+            fbl.panicFmt(&msg_buf, "fbl.ent/{s}: unknown texture handle for :{s}", .{ fname, what });
+        return .{ .texture = handle };
+    }
+    return .{ .path = readMaterialPath(v, fname, what) };
+}
+
+fn setMapValue(
+    st: *State,
+    path_field: *?[]u8,
+    texture_field: *?u32,
+    value: ?MapValue,
+    comptime fname: []const u8,
+    what: []const u8,
+) void {
+    if (value) |mv| switch (mv) {
+        .path => |path| {
+            setOwnedPath(st, path_field, path, fname);
+            texture_field.* = null;
+        },
+        .texture => |handle| {
+            setOwnedPath(st, path_field, null, fname);
+            texture_field.* = handle;
+        },
+    } else {
+        setOwnedPath(st, path_field, null, fname);
+        texture_field.* = null;
+    }
+    _ = what;
+}
+
 fn applyMaterialProps(st: *State, e: ecs.Entity, props: j.Janet, comptime fname: []const u8) void {
     if (!fbl.isMap(props)) fbl.panicFmt(&msg_buf, "fbl.ent/{s}: props must be a table or struct", .{fname});
     st.materials.ensureUnusedCapacity(st.allocator, 1) catch
@@ -441,12 +496,14 @@ fn applyMaterialProps(st: *State, e: ecs.Entity, props: j.Janet, comptime fname:
             m.emissive = if (nil) null else readColor3(value, fname, "emissive");
         } else if (std.mem.eql(u8, name, "roughness")) {
             m.roughness = if (nil) null else readScalar01(value, fname, "roughness");
+        } else if (std.mem.eql(u8, name, "albedo-map")) {
+            setMapValue(st, &m.albedo_map, &m.albedo_texture, if (nil) null else readMapValue(st, value, fname, "albedo-map"), fname, "albedo-map");
         } else if (std.mem.eql(u8, name, "normal-map")) {
-            setOwnedPath(st, &m.normal_map, if (nil) null else readMaterialPath(value, fname, "normal-map"), fname);
+            setMapValue(st, &m.normal_map, &m.normal_texture, if (nil) null else readMapValue(st, value, fname, "normal-map"), fname, "normal-map");
         } else if (std.mem.eql(u8, name, "emissive-map")) {
-            setOwnedPath(st, &m.emissive_map, if (nil) null else readMaterialPath(value, fname, "emissive-map"), fname);
+            setMapValue(st, &m.emissive_map, &m.emissive_texture, if (nil) null else readMapValue(st, value, fname, "emissive-map"), fname, "emissive-map");
         } else if (std.mem.eql(u8, name, "roughness-map")) {
-            setOwnedPath(st, &m.roughness_map, if (nil) null else readMaterialPath(value, fname, "roughness-map"), fname);
+            setMapValue(st, &m.roughness_map, &m.roughness_texture, if (nil) null else readMapValue(st, value, fname, "roughness-map"), fname, "roughness-map");
         } else if (std.mem.eql(u8, name, "shader")) {
             if (nil) {
                 m.shader = null;

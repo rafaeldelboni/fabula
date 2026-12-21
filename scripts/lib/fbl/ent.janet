@@ -101,7 +101,7 @@ Bulk teardown of every entity with the given origin -> count removed. One call r
 (def set-material!
   "(fbl.ent/set-material! id props)
 
-Override an entity's material per draw. props merges keys: :tint [r g b a], :alpha n, :emissive [r g b], :roughness n (0 shiny to 1 matte), :normal-map path, :emissive-map path, :roughness-map path, and :shader handle. A false value clears that key."
+Override an entity's material per draw. props merges keys: :tint [r g b a], :alpha n, :emissive [r g b], :roughness n (0 shiny to 1 matte), :albedo-map / :normal-map / :emissive-map / :roughness-map (image path or texture handle), and :shader handle. A false value clears that key."
   nil)
 
 (def set-pos!

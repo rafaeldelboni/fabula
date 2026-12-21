@@ -61,6 +61,7 @@ Janet examples include a network REPL and hot reload.
 | Browser example | Native run step | What it shows |
 |---|---|---|
 | [Animation Demo](https://rafaeldelboni.github.io/fabula/examples/fabula-animation-demo.html) | `run-animation-demo` | Per-entity clips, crossfades, events, speed control, and morph targets |
+| [Asset Demo](https://rafaeldelboni.github.io/fabula/examples/fabula-asset-demo.html) | `run-asset-demo` | Image handles, procedural textures, runtime mesh buffers, render textures, and a preload manifest |
 | [Audio Demo](https://rafaeldelboni.github.io/fabula/examples/fabula-audio-demo.html) | `run-audio-demo` | Sounds, positional playback, music streaming, and volume/pitch/pan from Janet |
 | [Batch Viewer](https://rafaeldelboni.github.io/fabula/examples/fabula-batch-view.html) | `run-batch-view` | Static geometry batching reduces 528 objects to two draw calls per frame |
 | [Effects Demo](https://rafaeldelboni.github.io/fabula/examples/fabula-effects-demo.html) | `run-effects-demo` | Per-entity tint, alpha blending, normal/emissive/roughness maps, skybox, fog, post-processing, and custom shaders |

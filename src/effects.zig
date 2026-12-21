@@ -27,6 +27,7 @@ pub const Fog = struct {
 pub const Skybox = struct {
     enabled: bool = false,
     texture: ?[]u8 = null,
+    texture_handle: ?u32 = null,
     top: [3]f32 = .{ 0.2, 0.45, 0.75 },
     horizon: [3]f32 = .{ 0.65, 0.75, 0.8 },
     bottom: [3]f32 = .{ 0.12, 0.14, 0.16 },

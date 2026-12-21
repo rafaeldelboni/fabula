@@ -58,6 +58,18 @@ pub fn register(env: [*c]j.JanetTable, s: *render_assets.State) fbl.Error!void {
     );
     j.janet_def(
         mod,
+        "mesh-new!",
+        j.janet_wrap_cfunction(&cfunMeshNew),
+        "(fbl.render/mesh-new! props) -> mesh handle\n\nCreate a runtime mesh from script data. props: :verts flat XYZ numbers (required, up to 65535 vertices), :tris flat triangle indices (optional; consecutive triangles when omitted), :normals flat XYZ numbers (computed when omitted), :uvs flat UV numbers, :colors flat RGBA bytes 0-255, :color [r g b] albedo tint floats 0-1, :texture image path. Attach the handle to an entity :mesh or update it with fbl.render/mesh-update!.",
+    );
+    j.janet_def(
+        mod,
+        "mesh-update!",
+        j.janet_wrap_cfunction(&cfunMeshUpdate),
+        "(fbl.render/mesh-update! handle props)\n\nReplace a runtime mesh's geometry in place. props uses the geometry keys of mesh-new! (:verts required, :tris, :normals, :uvs, :colors) plus optional :color. Vertices and indices counts may change. The handle stays valid for entities using it.",
+    );
+    j.janet_def(
+        mod,
         "mesh-bounds",
         j.janet_wrap_cfunction(&cfunBounds),
         "(fbl.render/mesh-bounds handle)\n\nScene-space bounds of a loaded/generated/baked mesh handle: {:min [x y z] :max [x y z]} or nil when unavailable. Read-only helper for instance layouts and camera framing.",
@@ -306,6 +318,223 @@ fn cfunBake(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     } catch
         j.janet_panic("fbl.render/bake!: bake failed (no host hook or GPU build failed)");
     return j.janet_wrap_integer(@intCast(handle));
+}
+
+const ParsedMesh = struct {
+    vertices: []f32 = &.{},
+    texcoords: ?[]f32 = null,
+    normals: ?[]f32 = null,
+    colors: ?[]u8 = null,
+    indices: ?[]u16 = null,
+    color: [3]f32 = .{ 1, 1, 1 },
+    texture: ?[:0]const u8 = null,
+    allocator: std.mem.Allocator,
+
+    fn deinit(self: *ParsedMesh) void {
+        free(self.allocator, self.vertices);
+        if (self.texcoords) |v| free(self.allocator, v);
+        if (self.normals) |v| free(self.allocator, v);
+        if (self.colors) |v| free(self.allocator, v);
+        if (self.indices) |v| free(self.allocator, v);
+    }
+
+    fn data(self: *const ParsedMesh) render_assets.MeshData {
+        return .{
+            .vertices = self.vertices,
+            .texcoords = self.texcoords,
+            .normals = self.normals,
+            .colors = self.colors,
+            .indices = self.indices,
+            .color = self.color,
+            .texture = self.texture,
+        };
+    }
+};
+
+fn free(allocator: std.mem.Allocator, slice: anytype) void {
+    allocator.free(slice);
+}
+
+fn numberSeq(v: j.Janet, fname: []const u8, what: []const u8, allocator: std.mem.Allocator) ![]f32 {
+    const len = seqLen(v) orelse {
+        fbl.panicFmt(&msg_buf, "fbl.render/{s}: {s} must be an array or tuple of numbers", .{ fname, what });
+    };
+    if (len <= 0) fbl.panicFmt(&msg_buf, "fbl.render/{s}: {s} must not be empty", .{ fname, what });
+    const out = try allocator.alloc(f32, @intCast(len));
+    errdefer allocator.free(out);
+    var i: i32 = 0;
+    while (i < len) : (i += 1) {
+        const item = j.janet_get(v, j.janet_wrap_integer(i));
+        if (j.janet_checktype(item, j.JANET_NUMBER) == 0)
+            fbl.panicFmt(&msg_buf, "fbl.render/{s}: {s} entries must be numbers", .{ fname, what });
+        const raw = j.janet_unwrap_number(item);
+        const f: f32 = @floatCast(raw);
+        if (!std.math.isFinite(f))
+            fbl.panicFmt(&msg_buf, "fbl.render/{s}: {s} entries must be finite", .{ fname, what });
+        out[@intCast(i)] = f;
+    }
+    return out;
+}
+
+fn indexSeq(v: j.Janet, fname: []const u8, what: []const u8, allocator: std.mem.Allocator) ![]u16 {
+    const len = seqLen(v) orelse {
+        fbl.panicFmt(&msg_buf, "fbl.render/{s}: {s} must be an array or tuple of indices", .{ fname, what });
+    };
+    if (len <= 0 or @rem(len, 3) != 0)
+        fbl.panicFmt(&msg_buf, "fbl.render/{s}: {s} needs a non-empty multiple of 3 indices", .{ fname, what });
+    const out = try allocator.alloc(u16, @intCast(len));
+    errdefer allocator.free(out);
+    var i: i32 = 0;
+    while (i < len) : (i += 1) {
+        const item = j.janet_get(v, j.janet_wrap_integer(i));
+        const n = fbl.finiteFloat(item) orelse
+            fbl.panicFmt(&msg_buf, "fbl.render/{s}: {s} entries must be finite numbers", .{ fname, what });
+        if (n < 0 or @floor(n) != n or n > std.math.maxInt(u16))
+            fbl.panicFmt(&msg_buf, "fbl.render/{s}: {s} entries must be integers in 0..65535", .{ fname, what });
+        out[@intCast(i)] = @intFromFloat(n);
+    }
+    return out;
+}
+
+fn byteSeq(v: j.Janet, fname: []const u8, what: []const u8, allocator: std.mem.Allocator) ![]u8 {
+    if (j.janet_checktype(v, j.JANET_STRING) != 0) {
+        const s = j.janet_unwrap_string(v);
+        const bytes = s[0..@intCast(j.janet_string_head(s).*.length)];
+        if (bytes.len == 0) fbl.panicFmt(&msg_buf, "fbl.render/{s}: {s} must not be empty", .{ fname, what });
+        return allocator.dupe(u8, bytes);
+    }
+    const len = seqLen(v) orelse {
+        fbl.panicFmt(&msg_buf, "fbl.render/{s}: {s} must be a byte string or number sequence", .{ fname, what });
+    };
+    if (len <= 0) fbl.panicFmt(&msg_buf, "fbl.render/{s}: {s} must not be empty", .{ fname, what });
+    const out = try allocator.alloc(u8, @intCast(len));
+    errdefer allocator.free(out);
+    var i: i32 = 0;
+    while (i < len) : (i += 1) {
+        const item = j.janet_get(v, j.janet_wrap_integer(i));
+        const n = fbl.finiteFloat(item) orelse
+            fbl.panicFmt(&msg_buf, "fbl.render/{s}: {s} entries must be finite numbers", .{ fname, what });
+        if (n < 0 or n > 255) fbl.panicFmt(&msg_buf, "fbl.render/{s}: {s} entries must be in 0..255", .{ fname, what });
+        out[@intCast(i)] = @intFromFloat(n);
+    }
+    return out;
+}
+
+fn parseMeshProps(props: j.Janet, allow_texture: bool, fname: []const u8) ParsedMesh {
+    if (!fbl.isMap(props)) fbl.panicFmt(&msg_buf, "fbl.render/{s}: props must be a table or struct", .{fname});
+    var out = ParsedMesh{ .allocator = fbl.allocator };
+    errdefer out.deinit();
+    var seen_verts = false;
+    var key = j.janet_wrap_nil();
+    while (true) {
+        key = j.janet_next(props, key);
+        if (j.janet_checktype(key, j.JANET_NIL) != 0) break;
+        const name = fbl.valueName(key) orelse
+            fbl.panicFmt(&msg_buf, "fbl.render/{s}: prop keys must be keywords or symbols", .{fname});
+        const value = j.janet_get(props, key);
+        if (std.mem.eql(u8, name, "verts")) {
+            out.vertices = numberSeq(value, fname, ":verts", out.allocator) catch
+                j.janet_panic("fbl.render/mesh: out of memory");
+            seen_verts = true;
+        } else if (std.mem.eql(u8, name, "tris")) {
+            out.indices = indexSeq(value, fname, ":tris", out.allocator) catch
+                j.janet_panic("fbl.render/mesh: out of memory");
+        } else if (std.mem.eql(u8, name, "normals")) {
+            out.normals = numberSeq(value, fname, ":normals", out.allocator) catch
+                j.janet_panic("fbl.render/mesh: out of memory");
+        } else if (std.mem.eql(u8, name, "uvs")) {
+            out.texcoords = numberSeq(value, fname, ":uvs", out.allocator) catch
+                j.janet_panic("fbl.render/mesh: out of memory");
+        } else if (std.mem.eql(u8, name, "colors")) {
+            out.colors = byteSeq(value, fname, ":colors", out.allocator) catch
+                j.janet_panic("fbl.render/mesh: out of memory");
+        } else if (std.mem.eql(u8, name, "color")) {
+            out.color = vec3Of(value);
+        } else if (std.mem.eql(u8, name, "texture")) {
+            if (!allow_texture)
+                fbl.panicFmt(&msg_buf, "fbl.render/{s}: :texture is only accepted by mesh-new!", .{fname});
+            const path = fbl.valueName(value) orelse
+                fbl.panicFmt(&msg_buf, "fbl.render/{s}: :texture must be a path string", .{fname});
+            if (path.len == 0 or std.mem.indexOfScalar(u8, path, 0) != null)
+                fbl.panicFmt(&msg_buf, "fbl.render/{s}: :texture must be a nonempty path", .{fname});
+            const z = std.mem.concatWithSentinel(fbl.allocator, u8, &.{path}, 0) catch
+                j.janet_panic("fbl.render/mesh: out of memory");
+            // The path is copied into the hook-owned mesh; free after the call.
+            out.texture = z;
+        } else {
+            fbl.panicFmt(&msg_buf, "fbl.render/{s}: unknown mesh key :{s}", .{ fname, name });
+        }
+    }
+    if (!seen_verts) fbl.panicFmt(&msg_buf, "fbl.render/{s}: :verts is required", .{fname});
+    if (out.vertices.len % 3 != 0)
+        fbl.panicFmt(&msg_buf, "fbl.render/{s}: :verts length must be a multiple of 3", .{fname});
+    const v = out.vertices.len / 3;
+    if (v > std.math.maxInt(u16))
+        fbl.panicFmt(&msg_buf, "fbl.render/{s}: :verts supports at most 65535 vertices", .{fname});
+    if (out.indices == null and (v < 3 or v % 3 != 0))
+        fbl.panicFmt(&msg_buf, "fbl.render/{s}: non-indexed meshes need a multiple of 3 vertices", .{fname});
+    if (out.indices) |indices| {
+        for (indices) |idx| {
+            if (idx >= v) fbl.panicFmt(&msg_buf, "fbl.render/{s}: :tris index out of range", .{fname});
+        }
+    }
+    if (out.normals) |normals| {
+        if (normals.len != v * 3)
+            fbl.panicFmt(&msg_buf, "fbl.render/{s}: :normals must match the vertex count", .{fname});
+    } else {
+        out.normals = render_assets.computeNormals(out.allocator, out.vertices, out.indices) catch
+            j.janet_panic("fbl.render/mesh: out of memory computing normals");
+    }
+    if (out.texcoords) |uvs| {
+        if (uvs.len != v * 2)
+            fbl.panicFmt(&msg_buf, "fbl.render/{s}: :uvs must match the vertex count", .{fname});
+    }
+    if (out.colors) |colors| {
+        if (colors.len != v * 4)
+            fbl.panicFmt(&msg_buf, "fbl.render/{s}: :colors must have 4 bytes per vertex", .{fname});
+    }
+    return out;
+}
+
+fn freeParsedMeshTexture(parsed: *ParsedMesh) void {
+    if (parsed.texture) |path| {
+        const owned = @constCast(path);
+        fbl.allocator.free(owned[0..path.len :0]);
+        parsed.texture = null;
+    }
+}
+
+fn cfunMeshNew(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
+    j.janet_fixarity(argc, 1);
+    const st = registered orelse j.janet_panic("asset state not initialized");
+    var parsed = parseMeshProps(argv[0], true, "mesh-new!");
+    defer {
+        freeParsedMeshTexture(&parsed);
+        parsed.deinit();
+    }
+    const handle = st.newMesh(parsed.data()) catch |err| switch (err) {
+        error.MeshUnavailable => j.janet_panic("fbl.render/mesh-new!: mesh system unavailable"),
+        error.InvalidMesh => j.janet_panic("fbl.render/mesh-new!: invalid mesh data or GPU build failed"),
+        error.UnknownHandle => j.janet_panic("fbl.render/mesh-new!: unknown mesh handle"),
+        error.OutOfMemory => j.janet_panic("fbl.render/mesh-new!: out of memory"),
+    };
+    return j.janet_wrap_integer(@intCast(handle));
+}
+
+fn cfunMeshUpdate(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
+    j.janet_fixarity(argc, 2);
+    const st = registered orelse j.janet_panic("asset state not initialized");
+    const handle = readHandle(argv[0], "mesh-update!");
+    if (!st.exists(handle)) j.janet_panic("fbl.render/mesh-update!: unknown mesh handle");
+    var parsed = parseMeshProps(argv[1], false, "mesh-update!");
+    defer parsed.deinit();
+    st.updateMesh(handle, parsed.data()) catch |err| switch (err) {
+        error.MeshUnavailable => j.janet_panic("fbl.render/mesh-update!: mesh system unavailable"),
+        error.InvalidMesh => j.janet_panic("fbl.render/mesh-update!: invalid mesh data or GPU update failed"),
+        error.UnknownHandle => j.janet_panic("fbl.render/mesh-update!: handle is not a runtime mesh"),
+        error.OutOfMemory => j.janet_panic("fbl.render/mesh-update!: out of memory"),
+    };
+    return j.janet_wrap_nil();
 }
 
 fn vec3Of(v: j.Janet) [3]f32 {
@@ -796,4 +1025,98 @@ fn readVecN(v: j.Janet, comptime n: usize, comptime fname: []const u8, comptime 
         out[i] = @floatCast(j.janet_unwrap_number(item));
     }
     return out;
+}
+
+test "mesh-new! and mesh-update! validate props and forward to hooks" {
+    const engine = try @import("engine.zig").Engine.boot(.{ .repl = false });
+    defer engine.shutdown();
+    const st = engine.assets;
+
+    const H = struct {
+        var created: u32 = 0;
+        var updated: u32 = 0;
+        var verts: [12]f32 = undefined;
+        var verts_len: usize = 0;
+        var normals_len: usize = 0;
+        var first_normal: f32 = 0;
+        var indices_len: usize = 0;
+        var first_vertex: f32 = 0;
+        var color: [3]f32 = .{ 0, 0, 0 };
+        fn create(_: *anyopaque, handle: u32, data: render_assets.MeshData) bool {
+            created = handle;
+            verts_len = data.vertices.len;
+            for (data.vertices, 0..) |v, i| {
+                if (i < verts.len) verts[i] = v;
+            }
+            if (data.normals) |n| {
+                normals_len = n.len;
+                first_normal = n[1];
+            }
+            indices_len = if (data.indices) |idx| idx.len else 0;
+            color = data.color;
+            return true;
+        }
+        fn update(_: *anyopaque, handle: u32, data: render_assets.MeshData) bool {
+            updated = handle;
+            first_vertex = data.vertices[0];
+            return true;
+        }
+    };
+    st.setMeshHooks(.{ .ctx = @ptrCast(st), .create = H.create, .update = H.update });
+
+    const h = try engine.eval(
+        \\(fbl.render/mesh-new!
+        \\  {:verts [0 0 0 1 0 0 0 0 1 0 1 0]
+        \\   :tris [0 1 2 0 2 3]
+        \\   :uvs [0 0 1 0 0 1 0 1]
+        \\   :colors [255 0 0 255 0 255 0 255 0 0 255 255 255 255 255 255]
+        \\   :color [0.5 0.25 1]})
+    );
+    const handle: u32 = @intFromFloat(j.janet_unwrap_number(h));
+    try std.testing.expect(st.exists(handle));
+    try std.testing.expectEqual(handle, H.created);
+    try std.testing.expectEqual(@as(usize, 12), H.verts_len);
+    try std.testing.expectEqual(@as(usize, 12), H.normals_len);
+    try std.testing.expectEqual(@as(usize, 6), H.indices_len);
+    try std.testing.expectEqual([3]f32{ 0.5, 0.25, 1 }, H.color);
+    try std.testing.expect(H.first_normal != 0);
+
+    _ = try engine.eval("(fbl.render/mesh-update! 1 {:verts [2 0 0 1 0 0 0 0 1 0 1 0] :tris [0 1 2 0 2 3]})");
+    try std.testing.expectEqual(@as(u32, 1), H.updated);
+    try std.testing.expectEqual(@as(f32, 2), H.first_vertex);
+    try std.testing.expect(try engine.evalBoolean("(= 0 (length (fbl.render/gltf-nodes 1)))"));
+
+    // Non-indexed triangles are accepted too.
+    _ = try engine.eval("(fbl.render/mesh-new! {:verts [0 0 0 1 0 0 0 1 0]})");
+
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/mesh-new! {})"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/mesh-new! {:verts [0 0]})"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/mesh-new! {:verts [0 0 0 1 0 0 0 1 0 1 1 0]})"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/mesh-new! {:verts [0 0 0 1 0 0 0 1 0] :tris [0 1 9]})"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/mesh-new! {:verts [0 0 0 1 0 0 0 1 0] :tris [0 1]})"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/mesh-new! {:verts [0 0 0 1 0 0 0 1 0] :normals [0 1]})"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/mesh-new! {:verts [0 0 0 1 0 0 0 1 0] :uvs [0 0]})"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/mesh-new! {:verts [0 0 0 1 0 0 0 1 0] :colors [1 2]})"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/mesh-new! {:verts [0 0 0 1 0 0 0 1 0] :blob 1})"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/mesh-update! 99 {:verts [0 0 0 1 0 0 0 1 0]})"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/mesh-update! 1 {:verts [0 0 0 1 0 0 0 1 0] :texture \"x.png\"})"));
+
+    // A glTF load creates a non-runtime handle; update rejects it.
+    st.setLoader(.{ .ctx = @ptrCast(st), .load = struct {
+        fn f(_: *anyopaque, _: u32, _: [:0]const u8) bool {
+            return true;
+        }
+    }.f, .unload = struct {
+        fn f(_: *anyopaque, _: u32) void {}
+    }.f });
+    _ = try st.load("assets/test/gltf/waterfallGuide18.gltf");
+    const gltf_handle = st.next_handle - 1;
+    var buf: [128]u8 = undefined;
+    const script = std.mem.printSentinel(
+        &buf,
+        "(fbl.render/mesh-update! {d} {{:verts [0 0 0 1 0 0 0 1 0]}})",
+        .{gltf_handle},
+        0,
+    ) catch unreachable;
+    try std.testing.expectError(error.EvalFailed, engine.eval(script));
 }

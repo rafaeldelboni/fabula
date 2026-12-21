@@ -8,7 +8,7 @@ const j = @import("janet_h.zig");
 pub const namespaces = [_][]const u8{
     "scene",   "ent",    "input", "phys",   "nav",  "audio",
     "storage", "render", "draw",  "camera", "game", "level",
-    "keys",
+    "keys",    "assets",
 };
 
 pub const Error = error{ EvalFailed, OutOfMemory };

@@ -164,6 +164,21 @@ relative path:
   The examples share `assets/ui/font.ttf` (license in `assets/ui/`).
 - `fbl.render/load-texture!` reads an image for `fbl.draw/texture!` and
   `fbl.draw/sprite!` sprite sheets.
+- `fbl.render/load-image!` keeps an image in CPU memory for pixel edits
+  and `fbl.render/image->texture!`. `fbl.render/gen-image!` builds
+  procedural images (solid, gradients, noise, cellular, and raw pixels).
+  `fbl.render/update-texture!` refreshes a texture from an edited image.
+- `fbl.render/mesh-new!` and `mesh-update!` build runtime mesh buffers
+  from script data. They work anywhere a mesh handle does, including
+  entity `:mesh` and `fbl.render/bake!`.
+- `fbl.render/create-render-texture!` creates an offscreen target. Draw
+  into it with `fbl.draw/begin-target!`/`end-target!`, or render the 3D
+  scene into it with `fbl.render/set-scene-target!`, then show it with
+  `fbl.draw/texture!` or use it in a material map.
+- `fbl.assets/preload!` queues a manifest keyed by name. The engine loads
+  one job per frame; poll `progress`, `ready?`, and `status`, then take
+  handles with `fbl.assets/get`. Use `fbl.assets/request!` for lazy
+  loads and `release!`/`clear!` in scene teardown.
 - `fbl.audio/load-sound!` and `fbl.audio/load-music!` read audio files
   with the same relative paths. Browser audio starts after the first
   click, tap, or key press; the web shell unlocks it automatically.
@@ -210,7 +225,9 @@ browser storage. Marshal Janet data to a string before saving:
 
 Check `fbl.storage/has?` before reading. Missing keys return `nil`, and
 `delete!` is safe to call twice. See the
-[save demo](../examples/save-demo/scripts/main.janet).
+[save demo](../examples/save-demo/scripts/main.janet) and the
+[asset demo](../examples/asset-demo/scripts/main.janet) for a complete
+manifest, procedural texture, runtime mesh, and render target example.
 
 ## Hot reload
 
