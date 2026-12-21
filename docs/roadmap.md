@@ -352,7 +352,7 @@ uses.
 
 - [x] Packaging, wasm binary budget check, docs update (2026-12-10,
       first session). The binary budget was already CI-enforced
-      (scripts/web-guard, 20 MB ceiling), so it closed as documented.
+      (scripts/web-guard, 20 MiB per `.wasm` file), so it closed as documented.
       The packaging shape landed: engine + host modules published from
       build.zig so downstream reaches them via its build.zig.zon
       dependency. Game boilerplate in template/ carries game content
@@ -526,7 +526,7 @@ If possible always improve robot-arena with new features
       new run starts clean and the best score survives closing and
       reopening the game, even after a lower score.
 
-### Web asset delivery (proposed)
+### Web asset delivery
 
 Load assets on demand through `fbl.assets/preload!` and `request!`.
 Keep one set of paths and Janet scripts. Fabula reads from disk on
@@ -566,7 +566,7 @@ Implement in order, one milestone per session. Keep the animation frame
 loop and existing Asyncify policy. Run the normal session gates and
 append results to the journal after each milestone.
 
-1. [ ] **Load two levels in one game scene.** Start with the existing
+1. [x] **Load two levels in one game scene.** Start with the existing
    queue and packaged files. Extend [Feles Level](../examples/feles-level/)
    with the second CC0 map from Feles Tales (`resources/public/assets/level2.glb`).
    Update the existing asset credit. In [main.janet](../examples/feles-level/scripts/main.janet),

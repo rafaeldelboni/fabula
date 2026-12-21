@@ -65,7 +65,7 @@ Janet examples include a network REPL and hot reload.
 | [Audio Demo](https://rafaeldelboni.github.io/fabula/examples/fabula-audio-demo.html) | `run-audio-demo` | Sounds, positional playback, music streaming, and volume/pitch/pan from Janet |
 | [Batch Viewer](https://rafaeldelboni.github.io/fabula/examples/fabula-batch-view.html) | `run-batch-view` | Static geometry batching reduces 528 objects to two draw calls per frame |
 | [Effects Demo](https://rafaeldelboni.github.io/fabula/examples/fabula-effects-demo.html) | `run-effects-demo` | Per-entity tint, alpha blending, normal/emissive/roughness maps, skybox, fog, post-processing, and custom shaders |
-| [Feles Tales Level](https://rafaeldelboni.github.io/fabula/examples/fabula-feles-level.html) | `run-feles-level` | A glTF level with colliders, navigation, lights, enemies, pickups, and an exit |
+| [Feles Tales Level](https://rafaeldelboni.github.io/fabula/examples/fabula-feles-level.html) | `run-feles-level` | Two glTF levels with background loading, colliders, navigation, lights, and pickups |
 | [First-Person Maze](https://rafaeldelboni.github.io/fabula/examples/fabula-first-person-maze.html) | `run-first-person-maze` | A bitmap builds a textured maze with wall collision, mouse look, and a minimap |
 | [glTF Viewer](https://rafaeldelboni.github.io/fabula/examples/fabula-gltf-view.html) | `run-gltf-view` | Loading and framing a glTF scene with lighting and shadows |
 | [Hello Main](https://rafaeldelboni.github.io/fabula/examples/fabula-hello-main.html) | `run-hello-main` | Starting Janet, calling the engine through the fbl modules, and handling script errors |
@@ -104,7 +104,7 @@ when a `v*` tag is pushed. See the [publishing instructions](docs/architecture.m
 
 ### Assets
 
-- **Feles Tales Level 1** by Rafael Delboni. CC0 1.0 under the
+- **Feles Tales Levels 1 and 2** by Rafael Delboni. CC0 1.0 under the
   [Feles Tales asset license](https://github.com/rafaeldelboni/feles-tales#license).
 - **Robot model** by Quaternius. CC0 1.0, as listed in the
   [raylib asset license](https://github.com/raysan5/raylib/blob/master/examples/models/resources/models/gltf/LICENSE).

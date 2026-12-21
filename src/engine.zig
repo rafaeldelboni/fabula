@@ -915,6 +915,78 @@ test "batch-view port bakes the 528-object level" {
     try std.testing.expect(engine.draw.items.items.len >= 2);
 }
 
+test "Feles swaps queued maps in one scene and releases the old world" {
+    const engine = try Engine.boot(.{ .repl = false, .scripts = "examples/feles-level/scripts" });
+    defer engine.shutdown();
+    const Hooks = struct {
+        fn load(_: *anyopaque, _: u32, _: [:0]const u8) bool {
+            return true;
+        }
+        fn unload(_: *anyopaque, _: u32) void {}
+        fn gen(_: *anyopaque, _: u32, _: render_assets.GenSpec) bool {
+            return true;
+        }
+        fn bake(_: *anyopaque, _: u32, _: []const render_assets.BakeEntry) bool {
+            return true;
+        }
+        fn geometry(_: *anyopaque, _: u32, _: ?render_assets.PrimitiveRange, allocator: std.mem.Allocator, out: *render_assets.Geometry) render_assets.GeometryError!void {
+            const base: u32 = @intCast(out.verts.items.len / 3);
+            try out.verts.appendSlice(allocator, &.{ -5, 0, 5, 5, 0, 5, 5, 0, -5, -5, 0, -5 });
+            try out.tris.appendSlice(allocator, &.{ base, base + 1, base + 2, base, base + 2, base + 3 });
+        }
+    };
+    const assets = engine.assets;
+    assets.setLoader(.{ .ctx = assets, .load = Hooks.load, .unload = Hooks.unload, .geometry = Hooks.geometry });
+    assets.setGenHooks(.{ .ctx = assets, .gen = Hooks.gen });
+    assets.setBakeHooks(.{ .ctx = assets, .bake = Hooks.bake });
+    _ = try engine.evalFile("examples/feles-level/scripts/main.janet");
+    const dt = 1.0 / 60.0;
+    try engine.runFrame(dt);
+    try std.testing.expect(try engine.evalBoolean("(and (nil? current) (= :pending (fbl.assets/status :level-1)))"));
+    try engine.runFrame(dt);
+    try std.testing.expect(try engine.evalBoolean("(and (= current :level-1) (nil? pending))"));
+    const first_entities = engine.ent.store.count();
+    const first_lights = engine.lights.entries.items.len;
+    const first_bodies = engine.phys.?.world.links.items.len;
+
+    _ = try engine.eval(
+        \\(def exit-pos (fn [] ((first (level-state :areas)) :pos)))
+        \\(def exit! (fn [] (put level-state :collected 1) (update-markers! level-state (exit-pos))))
+        \\(update-markers! level-state [0 2 50])
+    );
+    try engine.runFrame(dt);
+    try std.testing.expect(try engine.evalBoolean("(and (= current :level-1) (fbl.assets/ready? :level-2))"));
+    try std.testing.expectEqual(first_entities, engine.ent.store.count());
+    _ = try engine.eval("(exit!)");
+    try engine.runFrame(dt);
+    try std.testing.expect(try engine.evalBoolean("(and (= current :level-2) (nil? (fbl.assets/status :level-1)) (zero? (level-state :collected)))"));
+    try std.testing.expectEqual(3, engine.phys.?.world.characters.items.len);
+    try std.testing.expectEqual(6, engine.lights.entries.items.len);
+
+    _ = try engine.eval("(fbl.assets/request! :level-1 {:kind :gltf :path \"missing.glb\"}) (exit!)");
+    try engine.runFrame(dt);
+    try std.testing.expect(try engine.evalBoolean("(and (= current :level-2) (= :failed (fbl.assets/status :level-1)))"));
+    engine.input.poll(.{ .keys = &.{82} });
+    try engine.runFrame(dt);
+    engine.input.endFrame();
+    try engine.runFrame(dt);
+    try std.testing.expect(try engine.evalBoolean("(and (= current :level-1) (nil? pending))"));
+    try std.testing.expectEqual(first_entities, engine.ent.store.count());
+    try std.testing.expectEqual(first_lights, engine.lights.entries.items.len);
+    try std.testing.expectEqual(first_bodies, engine.phys.?.world.links.items.len);
+    try std.testing.expectEqual(1, engine.preload.progress().total);
+
+    _ = try engine.eval("(fbl.scene/pop!)");
+    try engine.runFrame(dt);
+    try std.testing.expectEqual(0, engine.ent.store.count());
+    try std.testing.expectEqual(0, engine.lights.entries.items.len);
+    try std.testing.expectEqual(0, engine.phys.?.world.links.items.len);
+    try std.testing.expectEqual(0, engine.phys.?.world.characters.items.len);
+    try std.testing.expect(engine.nav.?.navmesh == null);
+    try std.testing.expectEqual(0, engine.preload.progress().total);
+    try std.testing.expectEqual(0, assets.entries.count());
+}
+
 test "shadowmap port spawns gen-mesh geometry" {
     const engine = try Engine.boot(.{});
     defer engine.shutdown();

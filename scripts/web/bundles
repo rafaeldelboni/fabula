@@ -14,7 +14,7 @@ example batch-view "Batch Viewer" "Static geometry batching reduces 528 objects 
     --preload-file assets/test/gltf/waterfallGuide18.gltf@/waterfallGuide18.gltf
 example effects-demo "Effects Demo" "Per-entity tint, alpha blending, normal/emissive/roughness maps, skybox, fog, post-processing, and custom shaders" 0 script \
     --preload-file examples/effects-demo/assets@/examples/effects-demo/assets
-example feles-level "Feles Tales Level" "A glTF level with colliders, navigation, lights, enemies, pickups, and an exit" 0 phys-nav \
+example feles-level "Feles Tales Level" "Two glTF levels with background loading, colliders, navigation, lights, and pickups" 0 phys-nav \
     --preload-file examples/feles-level/assets@/examples/feles-level/assets
 example first-person-maze "First-Person Maze" "A bitmap builds a textured maze with wall collision, mouse look, and a minimap" 0 script \
     --preload-file examples/first-person-maze/assets@/examples/first-person-maze/assets

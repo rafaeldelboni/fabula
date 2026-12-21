@@ -86,9 +86,9 @@ release or clear.
 - The shared host in `src/host.zig` runs the browser loop with
   `requestAnimationFrame`. The [example builder](../scripts/web/compile-examples)
   and [game builder](../scripts/wasm-build) both run `scripts/web/guard`
-  to check bundle size, expected physics and navigation libraries, and
-  Asyncify settings. The example builder launches all selected bundles
-  in parallel and accepts example names to rebuild only those bundles
+  to check the wasm binary size, expected physics and navigation
+  libraries, and Asyncify settings. The example builder runs selected
+  bundles in parallel. Pass example names to rebuild only those bundles
   (`scripts/web/compile-examples ui-demo`). Example bundles share one
   host object per feature profile (cached by source mtime) and add a
   tiny entry object; native examples build one `fabula-examples`
@@ -176,9 +176,9 @@ then run `scripts/site/build-pages` with Stabilis 0.1.19 on `PATH` or set
 
 ## Binary budget (CI-enforced)
 
-Wasm release build stays under an agreed ceiling (start at ~20 MB).
-Regressions fail CI. Bloat risk is engine code plus vendored C (Janet,
-JoltC, Recast); raylib contributes a known, trimmable core. Tracked here.
+The 20 MiB budget applies only to each `.wasm` binary. It covers the
+engine and linked libraries. Scripts and game assets in `.data` do
+not count toward it. The browser still downloads that file at startup.
 
 ## Rendering performance
 
