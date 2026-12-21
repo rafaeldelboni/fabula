@@ -182,8 +182,9 @@ relative path:
 - `fbl.audio/load-sound!` and `fbl.audio/load-music!` read audio files
   with the same relative paths. Browser audio starts after the first
   click, tap, or key press; the web shell unlocks it automatically.
-- Assets travel inside the web bundle. Keep them small: the bundle
-  budget is 20 MB.
+- The 20 MiB build limit applies to the `.wasm` binary. Game assets
+  go into a separate `.data` file. The browser downloads it before the
+  game starts, even for assets you request later with `fbl.assets`.
 
 ## Materials and effects
 

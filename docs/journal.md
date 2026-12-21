@@ -3623,3 +3623,12 @@ Agents read this first; the latest entry is the current truth.
   defers initialization/upload), image drawing operations beyond pixel
   edits, and mesh update of material texture path (use a material map
   override for swapping textures at runtime).
+
+- 2026-12-21 — Planned web asset delivery in the roadmap and corrected
+  the scripting guide. A temporary template build with a 25 MiB unused
+  file passed the guard with 2,328,260 bytes of wasm and 26,257,061
+  bytes of startup data. The guard measures wasm only. The proposed
+  design uses the existing asset queue and one game scene that swaps
+  level data, following Feles Tales.
+  No runtime or protocol changes. `scripts/check` and the example index
+  check passed. The native Asset Demo ran for 30 frames.

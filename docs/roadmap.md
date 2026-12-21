@@ -473,6 +473,7 @@ If possible always improve robot-arena with new features
       maps and skyboxes accept texture handles; `examples/asset-demo`;
       Robot Arena got a procedural shock-pad texture, animated runtime
       mesh pad, and render-texture radar; details in docs/journal.md)
+- [ ] Add an in-game loading screen example with a progress bar and error handling using `fbl.assets/preload!` and `fbl.assets/progress`.
 - [ ] Entity and scene gameplay basics: entity query by origin/tag,
       gameplay transform hierarchy, events, prefab spawn helper,
       serialization.
@@ -487,12 +488,164 @@ If possible always improve robot-arena with new features
       storage, fullscreen.
 - [ ] Script DX: vector/quaternion/matrix library, game-script test
       runner integration, profiler and debug-draw helpers.
-- [ ] Refactor old examples (pre phase 7) to incorporate new features like
-      UI, Visuals, Etc. (use when-let on when followed by let, same of if;
-      preffer merge-with instead multiple puts in a data map)
-- [ ] Make robot-arena a full game wave based, progressivelly increasing in 
-      difficulty and saving the player best score. Add a spacial skymap and
-      make sure to use most of features implemented.
+- [ ] **Refresh the Janet examples from before Phase 7.** Keep each demo
+      focused on what it teaches. Follow the [scripting guide](scripting.md)
+      and review each example using these patterns from Feles Tales.
+    - Keep scene callbacks short. Give each step a name that describes
+      its job. Pass state and settings into helpers. Destructure the
+      fields they use and keep helpers private with `defn-` when possible.
+    - Review nested `let` forms. Combine bindings that run together in
+      one `let`. If an inner block makes a separate decision or performs
+      a task you can name, extract a function. Keep calculations inside
+      the branch that makes them safe, such as checking distance before
+      dividing by it.
+    - Separate decisions from effects. For example, in
+      [nav-physics](../examples/nav-physics/scripts/main.janet), extract
+      the waypoint and velocity calculations from `step-agent`. Test them
+      with plain values for an empty path, a reached waypoint and a
+      distant target. Keep raycasts and physics updates in `!` functions.
+    - Use `?` for predicates. Use `when-let` or `if-let` when the bound
+      value is the condition. Use `merge-into` for related table updates
+      and `update` when a new value depends on the old one.
+    - Use text layout and UI scaling for readable controls and stats.
+      Use materials or lighting to highlight a selected agent or a
+      raycast hit. Keep the raw key codes in `input-demo` as a reference.
+    - Test new public pure functions, including edge cases. On native
+      and web, verify that controls still work and the HUD fits at small
+      and large viewport sizes.
+- [ ] **Turn [Robot Arena](../examples/robot-arena/) into a wave survival
+      game.** Replace the single round with a countdown, combat, a short
+      break between waves, game over and restart. Advance when all enemies
+      in the wave are defeated. Count each defeat once, whether the last
+      hit came from a punch or the shock pad. Keep the score across waves.
+      Increase enemy count and speed with tunable limits. Show the wave,
+      remaining enemies, health, score and best score on the HUD. Add a
+      space skybox and audio cues for incoming waves and hits. Save new
+      records with `fbl.storage`. On native and web, play through three
+      waves, pause during a countdown, lose and restart. Check that the
+      new run starts clean and the best score survives closing and
+      reopening the game, even after a lower score.
+
+### Web asset delivery (proposed)
+
+Load assets on demand through `fbl.assets/preload!` and `request!`.
+Keep one set of paths and Janet scripts. Fabula reads from disk on
+native and fetches files in parallel on web. Generate the web index
+during the build. No folder markers or separate lists for each target.
+
+The [web guard](../scripts/web/build) limits the `.wasm` binary to 20 MiB.
+Keep that guard. Today Emscripten puts assets in a separate `.data` file
+that must finish downloading before the game starts. The existing
+[`fbl.assets` queue](../src/preload.zig) delays handle creation only.
+
+**Levels are game data.** Follow the Feles Tales pattern. Keep one
+`:game` scene active. A Janet table maps level keys to GLB paths, the
+next level and any custom behavior. Pass ready handles to a shared
+level builder. Leave [scene registration](../src/scene_api.zig) alone.
+Its `:preload` callback runs immediately before `:create`. Neither needs
+to wait for downloads.
+
+For example, call this helper from the game update with a key and path
+chosen at runtime. Each level needs a distinct asset key.
+
+```janet
+(defn queue-level! [key path]
+  (when (nil? (fbl.assets/status key))
+    (fbl.assets/preload! {key {:kind :gltf :path path}})))
+
+(when (or (>= progress 0.75) at-exit?)
+  (queue-level! next-key next-path))
+```
+
+The threshold belongs to the game. The exit also requests the level if
+the player skips the trigger. A single file can use `request!` instead.
+For a group, queue the missing keys together and check only that group's
+status. Queue shared models once and keep them alive across levels.
+
+Implement in order, one milestone per session. Keep the animation frame
+loop and existing Asyncify policy. Run the normal session gates and
+append results to the journal after each milestone.
+
+1. [ ] **Load two levels in one game scene.** Start with the existing
+   queue and packaged files. Extend [Feles Level](../examples/feles-level/)
+   with the second CC0 map from Feles Tales (`resources/public/assets/level2.glb`).
+   Update the existing asset credit. In [main.janet](../examples/feles-level/scripts/main.janet),
+   keep the current level, pending target and exit request in game state.
+   Queue the first level at startup. Draw a loading screen until ready.
+   Early loading must leave the current world playable.
+
+   At the exit, remember the request even if loading takes several frames.
+   On failure, keep the current level and offer retry by releasing the
+   failed key and queuing it again. Once ready, apply the swap at the
+   start of a game update before walking entities. In
+   [level.janet](../examples/feles-level/scripts/level.janet), accept
+   the handle from `fbl.assets/get` instead of loading the path again.
+   Remove old entities by origin, lights and navigation data. Release
+   only the outgoing level's keys. Build the new world, attach the camera
+   and reset level state. Never clear the whole queue on a level change.
+
+   **Gate.** Verify direct entry, early loading, a skipped trigger,
+   restart, and repeated swaps without registering or switching scenes.
+   Check that no old colliders, lights or navigation data survive. Measure
+   cold and warm startup before changing web packaging.
+
+2. [ ] **Deliver individual files on demand.** Share one packaging step
+   in [scripts/web/](../scripts/web/) between [wasm-build](../scripts/wasm-build)
+   and [compile-examples](../scripts/web/compile-examples). Keep scripts
+   and engine stubs in `.data`. Generate a deterministic index of game
+   paths, sizes, dependencies and relative URLs based on file content.
+   Use the same game paths as native in the example catalog. Reject
+   conflicting paths and paths escaping declared roots. Publish identical
+   bytes once. Keep URLs stable across unrelated edits.
+
+   Load only the index at boot alongside the code and scripts. Add a
+   loader under `scripts/web/js/` with up to four concurrent requests.
+   Mount complete files at their game paths before decoding. Resolve
+   local glTF and GLB buffers and images, skipping embedded data. Fetch
+   the shader pair selected by [preloadLoad](../src/engine.zig).
+
+   Poll file readiness from the engine. Skip waiting jobs and finish at
+   most one handle per frame. Keep jobs `:pending` until usable. Report
+   timeouts, bad responses, missing dependencies and decode errors as
+   `:failed`. Share transfers across keys. Cancel unused transfers and
+   ignore late results after release, clear, key reuse or shutdown. Free
+   temporary buffers and unmount files after the last reader releases
+   them. Keep streaming music files alive while open.
+
+   Resolve URLs relative to the deployed game. Revalidate the index and
+   document long-lived HTTP caching for content-based URLs. Update the
+   guard and [Pages copy step](../scripts/site/build-pages) to verify and
+   publish the referenced files. Keep parallel example builds safe.
+
+   Migrate the template and examples to the queue as part of the
+   packaging change. Replace direct path loads with ready handles and
+   remove platform path fallbacks. Audit path-only calls such as
+   `load-cubicmap!` before removing bundled assets. If a handle input
+   needs a protocol extension, get maintainer approval for that specific
+   change. Do not add a scene API or a second asset system.
+
+   **Gate.** Build a temporary downstream game with over 20 MiB of unused
+   assets. Verify zero bytes from those assets in `.data` or startup
+   requests. Boot all examples and the template under a URL subdirectory.
+   Verify overlapping transfers on a cold load. With caching enabled,
+   change one texture and verify only its asset body transfers again.
+   Test missing files, out-of-order responses and release during fetch.
+
+3. [ ] **Verify the same game on both targets.** Run the Feles Level
+   example with identical Janet code on native and web.
+   Test a fast exit, a failed download and retry, and repeated level
+   changes. Hold the level 2 response in a browser test. Verify level 1
+   still draws and accepts input during preparation. Assert zero level 2
+   requests before the trigger, one transfer per unique file after it,
+   no second transfer at the switch and no growth in retained files
+   after repeated teardown. Compare startup bytes and time to first
+   playable frame with the baseline. Measure the longest frame during
+   loading. A large decode can still stall one frame.
+
+   Update the scripting, architecture and template guides. Get approval
+   to correct the bundle wording in [the protocol](protocol.md). Run
+   `scripts/check`, `scripts/web/hotreload`, the release Pages build and
+   a real downstream template build. Keep the large fixture temporary.
 
 ## Later / optional
 
