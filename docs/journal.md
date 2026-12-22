@@ -3649,3 +3649,9 @@ Agents read this first; the latest entry is the current truth.
   loaded) was 351 ms cold and 232 ms warm. The files were 4,107,444
   bytes of wasm, 426,622 bytes of JS and 214,514 bytes of data. All
   three came from the HTTP cache on the warm run.
+
+- 2026-12-21 — Deferred on-demand web assets. Dropped the per-file
+  packaging change and kept the `.data` preload for now. Moved the
+  individual-file delivery and cross-target verification milestones to
+  the optional list in the roadmap. Item 2 stays unimplemented until
+  startup size or load time becomes a problem.

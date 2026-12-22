@@ -528,10 +528,9 @@ If possible always improve robot-arena with new features
 
 ### Web asset delivery
 
-Load assets on demand through `fbl.assets/preload!` and `request!`.
-Keep one set of paths and Janet scripts. Fabula reads from disk on
-native and fetches files in parallel on web. Generate the web index
-during the build. No folder markers or separate lists for each target.
+The first milestone is done. Keep one set of paths and Janet scripts.
+Native builds read files from disk. No folder markers or separate lists
+for each target.
 
 The [web guard](../scripts/web/build) limits the `.wasm` binary to 20 MiB.
 Keep that guard. Today Emscripten puts assets in a separate `.data` file
@@ -589,65 +588,70 @@ append results to the journal after each milestone.
    Check that no old colliders, lights or navigation data survive. Measure
    cold and warm startup before changing web packaging.
 
-2. [ ] **Deliver individual files on demand.** Share one packaging step
-   in [scripts/web/](../scripts/web/) between [wasm-build](../scripts/wasm-build)
-   and [compile-examples](../scripts/web/compile-examples). Keep scripts
-   and engine stubs in `.data`. Generate a deterministic index of game
-   paths, sizes, dependencies and relative URLs based on file content.
-   Use the same game paths as native in the example catalog. Reject
-   conflicting paths and paths escaping declared roots. Publish identical
-   bytes once. Keep URLs stable across unrelated edits.
-
-   Load only the index at boot alongside the code and scripts. Add a
-   loader under `scripts/web/js/` with up to four concurrent requests.
-   Mount complete files at their game paths before decoding. Resolve
-   local glTF and GLB buffers and images, skipping embedded data. Fetch
-   the shader pair selected by [preloadLoad](../src/engine.zig).
-
-   Poll file readiness from the engine. Skip waiting jobs and finish at
-   most one handle per frame. Keep jobs `:pending` until usable. Report
-   timeouts, bad responses, missing dependencies and decode errors as
-   `:failed`. Share transfers across keys. Cancel unused transfers and
-   ignore late results after release, clear, key reuse or shutdown. Free
-   temporary buffers and unmount files after the last reader releases
-   them. Keep streaming music files alive while open.
-
-   Resolve URLs relative to the deployed game. Revalidate the index and
-   document long-lived HTTP caching for content-based URLs. Update the
-   guard and [Pages copy step](../scripts/site/build-pages) to verify and
-   publish the referenced files. Keep parallel example builds safe.
-
-   Migrate the template and examples to the queue as part of the
-   packaging change. Replace direct path loads with ready handles and
-   remove platform path fallbacks. Audit path-only calls such as
-   `load-cubicmap!` before removing bundled assets. If a handle input
-   needs a protocol extension, get maintainer approval for that specific
-   change. Do not add a scene API or a second asset system.
-
-   **Gate.** Build a temporary downstream game with over 20 MiB of unused
-   assets. Verify zero bytes from those assets in `.data` or startup
-   requests. Boot all examples and the template under a URL subdirectory.
-   Verify overlapping transfers on a cold load. With caching enabled,
-   change one texture and verify only its asset body transfers again.
-   Test missing files, out-of-order responses and release during fetch.
-
-3. [ ] **Verify the same game on both targets.** Run the Feles Level
-   example with identical Janet code on native and web.
-   Test a fast exit, a failed download and retry, and repeated level
-   changes. Hold the level 2 response in a browser test. Verify level 1
-   still draws and accepts input during preparation. Assert zero level 2
-   requests before the trigger, one transfer per unique file after it,
-   no second transfer at the switch and no growth in retained files
-   after repeated teardown. Compare startup bytes and time to first
-   playable frame with the baseline. Measure the longest frame during
-   loading. A large decode can still stall one frame.
-
-   Update the scripting, architecture and template guides. Get approval
-   to correct the bundle wording in [the protocol](protocol.md). Run
-   `scripts/check`, `scripts/web/hotreload`, the release Pages build and
-   a real downstream template build. Keep the large fixture temporary.
-
 ## Later / optional
+
+### On-demand web assets
+
+Keep the `.data` preload until startup size or load time becomes a
+problem. These milestones replace it with per-file delivery:
+
+- [ ] **Deliver individual files on demand.** Share one packaging step
+      in [scripts/web/](../scripts/web/) between [wasm-build](../scripts/wasm-build)
+      and [compile-examples](../scripts/web/compile-examples). Keep scripts
+      and engine stubs in `.data`. Generate a deterministic index of game
+      paths, sizes, dependencies and relative URLs based on file content.
+      Use the same game paths as native in the example catalog. Reject
+      conflicting paths and paths escaping declared roots. Publish identical
+      bytes once. Keep URLs stable across unrelated edits.
+
+      Load only the index at boot alongside the code and scripts. Add a
+      loader under `scripts/web/js/` with up to four concurrent requests.
+      Mount complete files at their game paths before decoding. Resolve
+      local glTF and GLB buffers and images, skipping embedded data. Fetch
+      the shader pair selected by [preloadLoad](../src/engine.zig).
+
+      Poll file readiness from the engine. Skip waiting jobs and finish at
+      most one handle per frame. Keep jobs `:pending` until usable. Report
+      timeouts, bad responses, missing dependencies and decode errors as
+      `:failed`. Share transfers across keys. Cancel unused transfers and
+      ignore late results after release, clear, key reuse or shutdown. Free
+      temporary buffers and unmount files after the last reader releases
+      them. Keep streaming music files alive while open.
+
+      Resolve URLs relative to the deployed game. Revalidate the index and
+      document long-lived HTTP caching for content-based URLs. Update the
+      guard and [Pages copy step](../scripts/site/build-pages) to verify and
+      publish the referenced files. Keep parallel example builds safe.
+
+      Migrate the template and examples to the queue as part of the
+      packaging change. Replace direct path loads with ready handles and
+      remove platform path fallbacks. Audit path-only calls such as
+      `load-cubicmap!` before removing bundled assets. If a handle input
+      needs a protocol extension, get maintainer approval for that specific
+      change. Do not add a scene API or a second asset system.
+
+      **Gate.** Build a temporary downstream game with over 20 MiB of unused
+      assets. Verify zero bytes from those assets in `.data` or startup
+      requests. Boot all examples and the template under a URL subdirectory.
+      Verify overlapping transfers on a cold load. With caching enabled,
+      change one texture and verify only its asset body transfers again.
+      Test missing files, out-of-order responses and release during fetch.
+
+- [ ] **Verify the same game on both targets.** Run the Feles Level
+      example with identical Janet code on native and web.
+      Test a fast exit, a failed download and retry, and repeated level
+      changes. Hold the level 2 response in a browser test. Verify level 1
+      still draws and accepts input during preparation. Assert zero level 2
+      requests before the trigger, one transfer per unique file after it,
+      no second transfer at the switch and no growth in retained files
+      after repeated teardown. Compare startup bytes and time to first
+      playable frame with the baseline. Measure the longest frame during
+      loading. A large decode can still stall one frame.
+
+      Update the scripting, architecture and template guides. Get approval
+      to correct the bundle wording in [the protocol](protocol.md). Run
+      `scripts/check`, `scripts/web/hotreload`, the release Pages build and
+      a real downstream template build. Keep the large fixture temporary.
 
 - [x] Bump everything to zig 0.17 (2026-12-18; Zig 0.17.1 on `PATH`, no
       vendored compiler in `tools/`)
