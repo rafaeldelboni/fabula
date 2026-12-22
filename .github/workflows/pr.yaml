@@ -100,13 +100,12 @@ jobs:
 
       - run: ./scripts/web/compile-examples --release
 
-      # Binary budget floor from docs/architecture.md (ci-enforced).
-      - name: Check wasm binary budget
+      - name: Check the 20 MiB limit per .wasm file
         run: |
           ls -la zig-out/web/
           for wasm in zig-out/web/*.wasm; do
             size=$(stat -c%s "$wasm")
-            echo "$wasm: $size bytes (ceiling 20971520)"
+            echo "$wasm: $size bytes (must be below 20 MiB)"
             test "$size" -lt 20971520
           done
 

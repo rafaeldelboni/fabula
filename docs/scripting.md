@@ -44,13 +44,14 @@ the player or enemies.
 
 ## Levels as data + markers
 
-- A level script holds its asset path, scene key, and load call. Import
-  geometry from glTF scenes with custom properties. Use the marker
-  mapping table to give those nodes behavior in your game.
-- Spawn everything from a level with one origin tag (e.g. `:level-2`);
-  call `fbl.ent/remove-by-origin!` in the scene's destroy callback.
-  The engine releases physics bodies and render assets with their
-  entities. Remove script-owned lights and clear the navmesh there.
+- One game scene can run several levels. The [Feles Tales example](../examples/feles-level/scripts/main.janet)
+  queues the next GLB with `fbl.assets/preload!` when the player covers
+  75% of the distance along the Z axis from spawn to exit. At the exit,
+  it waits for `ready?` and passes the handle from `get` to the builder.
+- Give level entities one origin tag. When leaving a level, call
+  `fbl.ent/remove-by-origin!` to release its entities and physics bodies.
+  Remove script-owned lights, clear the navmesh and release the old
+  asset key. Keep the next level's key and any shared assets.
 - Read only active glTF nodes for the level. Use world transforms for
   spawn markers and pass each node's mesh reference to render, physics,
   or navigation as needed. See the [Feles Tales level loader](../examples/feles-level/scripts/level.janet).
@@ -182,8 +183,9 @@ relative path:
 - `fbl.audio/load-sound!` and `fbl.audio/load-music!` read audio files
   with the same relative paths. Browser audio starts after the first
   click, tap, or key press; the web shell unlocks it automatically.
-- Assets travel inside the web bundle. Keep them small: the bundle
-  budget is 20 MB.
+- The 20 MiB build limit applies to the `.wasm` binary. Game assets
+  go into a separate `.data` file. The browser downloads it before the
+  game starts, even for assets you request later with `fbl.assets`.
 
 ## Materials and effects
 

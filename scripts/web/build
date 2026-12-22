@@ -454,7 +454,7 @@ webb_link() {
 # The single bundle contract check (the scripts/web/guard semantics, one
 # implementation): files exist, no asyncify in the callback frame path
 # when no_async, no archive symbols when the feature is compiled off,
-# and the 20 MB binary budget.
+# and the 20 MiB limit per .wasm file. Asset data is separate.
 webb_guard_one() {
     local bundle=$1 no_async=$2 phys=$3 nav=$4
     local wasm="$WEBB_OUT/${WEBB_PREFIX}$bundle.wasm"
@@ -479,7 +479,7 @@ webb_guard_one() {
         local size budget=$((20 * 1024 * 1024))
         size=$(wc -c < "$wasm")
         if [ "$size" -gt "$budget" ]; then
-            echo "web guard: $bundle is $size bytes (> ${budget} budget)" >&2; fail=1
+            echo "web guard: $wasm is $size bytes (over the 20 MiB wasm binary limit)" >&2; fail=1
         fi
     fi
     return "$fail"

@@ -278,7 +278,7 @@ Agents read this first; the latest entry is the current truth.
   (lint), zig build test (incl. zjolt/zrecast), ReleaseSafe native
   build (runner needs libgl/libx11 dev packages), and scripts/wasm
   plus the wasm binary budget check that architecture.md declared
-  ci-enforced (ceiling 20 MB vs ~0.2/0.75 MB today). Toolchain is the
+  ci-enforced (ceiling 20 MiB per wasm binary vs ~0.2/0.75 MB today). Toolchain is the
   pinned mach-nominated tarball, checksum-verified per tools/UPSTREAM,
   cached emsdk 7.0.1. Local lint fix rode
   along: three files (render_batch, engine, input) were not fmt-clean
@@ -423,7 +423,7 @@ Agents read this first; the latest entry is the current truth.
     because discard/MSAA/camera are unchanged. Native for now (web
     would need the var baked at build time).
   - Wasm: bundles rebuilt green (gltf-view 753909 B, batch-view
-    794557 B of the 20 MB budget). Web GLTF viewer screenshot verified
+    794557 B of the 20 MiB wasm binary budget). Web GLTF viewer screenshot verified
     via headless Chromium; the batch-view headless capture stayed
     flaky, but the human opened the bundle in a real browser and it
     renders (528 objects -> 2 draw calls, rAF-capped 59 fps) — same
@@ -548,7 +548,7 @@ Agents read this first; the latest entry is the current truth.
     verbatim, engine camera drives the auto-orbit (raylib CAMERA_ORBITAL
     speed 0.5 rad/s kept), arrow-key light control, render/stats adapter,
     FABULA_SHOT/FABULA_MAXFPS/FABULA_STATS knobs. robot.glb vendored at
-    assets/examples/robot.glb (1.6 MB; bundle ~2.4 MB total, fine vs 20 MB).
+    assets/examples/robot.glb (1.6 MB; bundle ~2.4 MB total).
   - Debug lesson worth keeping: a hand-rolled MatrixMultiply from the old
     row-major mental model produced a transposed light VP under the current
     raymath acting convention (column-major, acting(i,j) = field m[j*4+i],
@@ -998,7 +998,7 @@ Agents read this first; the latest entry is the current truth.
     same environmental flakiness recorded in Phase 1) — the console
     pass plus the node probe carries the gate; real-browser visual
     confirmation pending for the human as usual.
-  - Phys bundle ~5.14 MB wasm (of the 20 MB budget; emcc -Os objects +
+  - Phys bundle ~5.14 MB wasm (of the 20 MiB binary budget; emcc -Os objects +
     ASYNCIFY). Jolt compile is one-time cached under
     zig-out/web/tmp/jolt/joltc.a.
   - Gates: zig build test green (includes the physics suite), ReleaseSafe
@@ -1897,7 +1897,7 @@ Agents read this first; the latest entry is the current truth.
     screenshots verified for both ports; headless Chromium console pass
     for both port bundles (PLATFORM: WEB init + "scripts ok: janet
     1.43.1", no uncaught aborts). Bundle sizes: physics-shapes 8.7 MB,
-    nav-agents 3.8 MB (budget 20 MB fine). Physics wasm pays ASYNCIFY
+    nav-agents 3.8 MB (both wasm binaries under 20 MiB). Physics wasm pays ASYNCIFY
     instrument overhead on Jolt hot loops (the pre-Phase-4 bundle used a
     rAF main loop + BUNDLE_NO_ASYNC; the harness sync loop needs
     ASYNCIFY) — a no-asyncify rAF mode can land with the camera session.
@@ -1953,7 +1953,7 @@ Agents read this first; the latest entry is the current truth.
   frame path gets the same rAF benefit regardless. Regression gate:
   scripts/web-guard (wired into scripts/check) fails CI when a
   no-asyncify bundle carries asyncify exports, a script-only bundle
-  carries JPH_/dtNavMesh symbols, or any bundle exceeds the 20 MB
+  carries JPH_/dtNavMesh symbols, or any wasm binary exceeds the 20 MiB
   budget — so new examples can only get this problem by leaving the
   harness contract, which the reset already made a failure mode.
   Gates: zig build test green (host refactor is test-covered via the
@@ -2881,7 +2881,7 @@ Agents read this first; the latest entry is the current truth.
 ## Session: Phase 6 items 1-2, packaging shape + graphics settings
 
 - Item 1 (packaging): the wasm binary budget was already CI-enforced
-  (scripts/web-guard, 20 MB ceiling) closed as documented. The
+  (scripts/web-guard, 20 MiB per wasm binary) closed as documented. The
   packaging shape landed:
   - build.zig publishes the engine and host modules under fixed names
     (b.addModule "engine" / "host"); a downstream build.zig reaches them
@@ -3623,3 +3623,35 @@ Agents read this first; the latest entry is the current truth.
   defers initialization/upload), image drawing operations beyond pixel
   edits, and mesh update of material texture path (use a material map
   override for swapping textures at runtime).
+
+- 2026-12-21 — Planned web asset delivery in the roadmap and corrected
+  the scripting guide. A temporary template build with a 25 MiB unused
+  file passed the guard with 2,328,260 bytes of wasm and 26,257,061
+  bytes of startup data. The guard measures wasm only. The proposed
+  design uses the existing asset queue and one game scene that swaps
+  level data, following Feles Tales.
+  No runtime or protocol changes. `scripts/check` and the example index
+  check passed. The native Asset Demo ran for 30 frames.
+
+- 2026-12-21 — Web asset delivery, first milestone. Feles Tales keeps
+  one game scene and queues the next GLB at 75% of the Z distance
+  from spawn to exit. Collect one pickup to leave. Level 2 loops back
+  to Level 1. R restarts the current level or retries a failed load.
+  The queue pins each map while the level builder uses its handle.
+  The 20 MiB checks still cover only the wasm binary. Both maps remain
+  in the startup data until the web packaging milestone.
+  Verified `scripts/check`, the example index and 170 engine tests,
+  including failure, retry and teardown. A native REPL probe completed
+  four swaps and a restart. A headless Chromium probe verified early
+  loading, a skipped trigger, restart and direct entry into Level 2.
+  Release baseline on localhost with SwiftShader and HTTP caching enabled
+  (one cold and one warm run, navigation to the frame after Level 1
+  loaded) was 351 ms cold and 232 ms warm. The files were 4,107,444
+  bytes of wasm, 426,622 bytes of JS and 214,514 bytes of data. All
+  three came from the HTTP cache on the warm run.
+
+- 2026-12-21 — Deferred on-demand web assets. Dropped the per-file
+  packaging change and kept the `.data` preload for now. Moved the
+  individual-file delivery and cross-target verification milestones to
+  the optional list in the roadmap. Item 2 stays unimplemented until
+  startup size or load time becomes a problem.

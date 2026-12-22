@@ -3,7 +3,7 @@
 (import fbl/phys :as fbl.phys)
 (import fbl/render :as fbl.render)
 
-(def origin :level-1)
+(def- origin :feles-level)
 (def radius 0.38)
 (def half-height 0.42)
 (def- character-center (+ half-height radius))
@@ -169,13 +169,11 @@
   (fbl.ent/remove-by-origin! origin)
   (table/clear state))
 
-(defn load! [state path]
+(defn load! [state asset title]
   (merge-into state {:lights @[] :enemies @[] :scores @[] :areas @[] :bodies @[]
                      :collected 0 :enemy-lights true})
   (try
-    (let [asset (fbl.render/load-gltf path)
-          owner (fbl.ent/new! origin {:mesh asset})
-          nodes (fbl.render/gltf-nodes asset)
+    (let [nodes (fbl.render/gltf-nodes asset)
           active (filter (fn [node] (node :active)) nodes)
           meshes (keep (fn [node] (node :mesh)) active)
           statics @[]]
@@ -193,16 +191,19 @@
           (when spawn (spawn state nodes node))
           (when (node :light) (array/push (state :lights) (light! node)))))
       (assert (state :player) "Missing player marker")
+      (let [exit (assert (find |(= "level-end" ($ :type)) (state :areas)) "Missing exit marker")
+            start-z ((fbl.ent/get-pos (state :player)) 2)
+            exit-z ((exit :pos) 2)]
+        (put state :preload-z (+ start-z (* 0.75 (- exit-z start-z)))))
       (fbl.nav/bake! statics {:radius radius})
       (put state :nav true)
       (fbl.ent/new! origin {:mesh (fbl.render/bake! meshes)})
-      (fbl.ent/destroy! owner)
       (create-views! state)
       (create-enemy-lights! state)
       (update-shadow! state (fbl.ent/get-pos (state :player)))
       (fbl.render/set-ambient! [0.30 0.32 0.36])
       (fbl.render/set-gamma! true)
-      (print (string "Level 1 loaded: " (length (state :bodies)) " colliders, "
+      (print (string title " loaded: " (length (state :bodies)) " colliders, "
                      (length (state :lights)) " lights, " (length statics) " nav sources, "
                      (length (state :enemies)) " enemies, " (length (state :scores)) " scores, "
                      (length (state :areas)) " exit areas")))
